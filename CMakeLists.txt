@@ -1,0 +1,125 @@
+cmake_minimum_required(VERSION 3.25)
+
+# Apple silicon, macOS 13+. Must be set before project().
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")
+
+project(DrumSynth VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(DRUMSYNTH_BUILD_APP "Build the JUCE application" ON)
+option(DRUMSYNTH_BUILD_TESTS "Build the engine unit tests" ON)
+
+# ---------------------------------------------------------------------------
+# Engine core: plain C++ with no JUCE dependency, so it is easy to unit test.
+# ---------------------------------------------------------------------------
+include(FetchContent)
+
+add_library(drumsynth_core INTERFACE)
+target_include_directories(drumsynth_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+
+if(DRUMSYNTH_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(NOT DRUMSYNTH_BUILD_APP)
+    return()
+endif()
+
+# ---------------------------------------------------------------------------
+# JUCE (AGPLv3). Pinned to a release tag; use -DJUCE_SOURCE_DIR=<path> to point
+# at a local checkout instead of downloading.
+# ---------------------------------------------------------------------------
+set(JUCE_SOURCE_DIR "" CACHE PATH "Optional local JUCE checkout")
+if(JUCE_SOURCE_DIR)
+    add_subdirectory(${JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/juce EXCLUDE_FROM_ALL)
+else()
+    FetchContent_Declare(juce
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 9.0.6
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(juce)
+endif()
+
+juce_add_gui_app(DrumSynth
+    PRODUCT_NAME "DrumSynth"
+    COMPANY_NAME "DrumSynth"
+    BUNDLE_ID "io.github.shawnj.drumsynth"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/icon-1024.png"
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE)
+
+target_sources(DrumSynth PRIVATE
+    src/Main.cpp
+    src/MainComponent.cpp
+    src/AppSettings.cpp
+    src/engine/SynthEngine.cpp
+    src/engine/PatternExporter.cpp
+    src/project/Project.cpp
+    src/ui/ExportComponent.cpp
+    src/ui/SettingsComponent.cpp
+    src/ui/TransportBar.cpp
+    src/ui/SoundEditor.cpp
+    src/ui/LaneRow.cpp)
+
+target_include_directories(DrumSynth PRIVATE src)
+
+target_compile_definitions(DrumSynth PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:DrumSynth,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:DrumSynth,JUCE_VERSION>")
+
+target_link_libraries(DrumSynth
+    PRIVATE
+        drumsynth_core
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+        juce::juce_audio_devices
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Tests that need JUCE (file formats, JSON) live here rather than in tests/.
+# ---------------------------------------------------------------------------
+if(DRUMSYNTH_BUILD_TESTS)
+    juce_add_console_app(drumsynth_project_tests PRODUCT_NAME "drumsynth_project_tests")
+    target_sources(drumsynth_project_tests PRIVATE
+        tests/project_tests.cpp
+        src/project/Project.cpp)
+    target_include_directories(drumsynth_project_tests PRIVATE src)
+    target_compile_definitions(drumsynth_project_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(drumsynth_project_tests
+        PRIVATE
+            drumsynth_core
+            juce::juce_core
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME project_tests COMMAND drumsynth_project_tests)
+endif()
+
+if(DRUMSYNTH_BUILD_TESTS)
+    juce_add_console_app(drumsynth_export_tests PRODUCT_NAME "drumsynth_export_tests")
+    target_sources(drumsynth_export_tests PRIVATE
+        tests/export_tests.cpp
+        src/engine/PatternExporter.cpp
+        src/engine/SynthEngine.cpp)
+    target_include_directories(drumsynth_export_tests PRIVATE src src/engine)
+    target_compile_definitions(drumsynth_export_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(drumsynth_export_tests
+        PRIVATE
+            drumsynth_core
+            juce::juce_audio_formats
+            juce::juce_events
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME export_tests COMMAND drumsynth_export_tests)
+endif()
