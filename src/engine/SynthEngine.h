@@ -3,14 +3,16 @@
 #include "DrumSynth.h"
 #include "MidiMap.h"
 #include "Mixer.h"
+#include "SendFx.h"
 #include "Sequencer.h"
 #include "TrackFx.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
-// The six synth tracks and their voices.
+// The six synth tracks and their voices, and the shared reverb and delay.
 //
 // Threads: the message thread edits sounds and the mix; the MIDI thread
 // queues hits; the audio thread renders. Everything shared is atomic, so
@@ -48,6 +50,25 @@ public:
     float getFilterResonance (int track) const { return tracks[(size_t) track].filterResonance.load(); }
     void setFilter (int track, drumsynth::FilterType type, float cutoffHz, float resonance);
 
+    // Bitcrusher: bits (drumsynth::kMaxCrushBits = off) and the rate it
+    // resamples to (drumsynth::kMaxCrushRateHz = off).
+    float getCrushBits (int track) const { return tracks[(size_t) track].crushBits.load(); }
+    float getCrushRate (int track) const { return tracks[(size_t) track].crushRate.load(); }
+    void setCrush (int track, float bits, float rateHz);
+
+    // How much of the track goes to the shared reverb and delay, 0..1. The
+    // sends are post-fader: they follow the track's volume and pan.
+    float getReverbSend (int track) const { return tracks[(size_t) track].reverbSend.load(); }
+    float getDelaySend (int track) const { return tracks[(size_t) track].delaySend.load(); }
+    void setSends (int track, float reverb, float delay);
+
+    // The shared reverb and delay. Changes glide, so they never click.
+    drumsynth::SendFxSettings getSendFx() const;
+    void setSendFx (const drumsynth::SendFxSettings& settings);
+
+    // Tempo, for the delay time.
+    void setBpm (double bpm) { currentBpm.store (bpm); }
+
     // Frames since the track's latest hit, or -1 when it is silent (for the
     // sound editor's play cursor).
     int64_t getFramesPlayed (int track) const { return tracks[(size_t) track].framesPlayed.load(); }
@@ -62,6 +83,9 @@ public:
     // The sequencer stops triggering it separately (Sequencer::setMuted).
     // Hits played after that (e.g. from MIDI) still sound.
     void setSilenced (int track, bool silenced);
+
+    // True while any track or effect tail is still sounding.
+    bool isSounding() const;
 
     // --- Audio thread -------------------------------------------------------
 
@@ -79,16 +103,37 @@ private:
         std::atomic<float> volumeDb { drumsynth::kDefaultVolumeDb }, pan { 0.0f };
         std::atomic<int> filterType { (int) drumsynth::FilterType::off };
         std::atomic<float> filterCutoff { drumsynth::kDefaultCutoffHz }, filterResonance { drumsynth::kDefaultResonance };
+        std::atomic<float> crushBits { drumsynth::kMaxCrushBits }, crushRate { drumsynth::kMaxCrushRateHz };
+        std::atomic<float> reverbSend { 0.0f }, delaySend { 0.0f };
         std::atomic<bool> silenced { false };
         std::atomic<int64_t> framesPlayed { -1 };
         bool wasSilenced = false;      // audio thread only
         drumsynth::DrumTrack voices;   // audio thread only
         drumsynth::GainRamp mix;       // audio thread only
         drumsynth::TrackFilter filter; // audio thread only
+        drumsynth::Bitcrusher crusher; // audio thread only
+        drumsynth::GainRamp reverbMix, delayMix; // audio thread only
     };
 
     drumsynth::ParamValues readParams (const Track& t) const noexcept;
     void hit (Track& t, float velocity) noexcept;
+    void updateTargets (Track& t) noexcept;
+    void snapIfSilent (Track& t) noexcept;
+    void updateEffects (bool snap) noexcept;
+    void renderChunk (float* const* outputs, int numOut, int start, int numFrames,
+                      const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything);
+
+    // The send buses hold one chunk; longer blocks are rendered in chunks.
+    static constexpr int kChunkFrames = 1024;
+    std::array<std::vector<float>, 2> reverbBus, delayBus; // audio thread only
+    drumsynth::Reverb reverb;                              // audio thread only
+    drumsynth::StereoDelay delay;                          // audio thread only
+    drumsynth::GainRamp reverbReturn, delayReturn;         // audio thread only
+
+    std::atomic<float> reverbSize, reverbTone, reverbLevel, delayFeedback, delayTone, delayLevel;
+    std::atomic<int> delayTime;
+    std::atomic<double> currentBpm { 120.0 };
+    std::atomic<bool> effectsSounding { false };
 
     std::array<Track, drumsynth::kNumTracks> tracks;
 

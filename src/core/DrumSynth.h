@@ -26,10 +26,15 @@ enum class EngineType : int
     hat = 2,
     tom = 3,
     clap = 4,
-    cowbell = 5
+    cowbell = 5,
+    rimshot = 6,
+    clave = 7,
+    shaker = 8,
+    fm = 9,
+    sub = 10
 };
 
-constexpr int kNumEngines = 6;
+constexpr int kNumEngines = 11;
 constexpr int kMaxParams = 6;
 
 inline EngineType toEngineType (int value) noexcept
@@ -45,7 +50,8 @@ enum class ParamUnit
     milliseconds,
     semitones,
     percent, // 0..1 shown as 0..100%
-    count    // a whole number
+    count,   // a whole number
+    ratio    // a frequency ratio, shown as x1.50
 };
 
 struct ParamSpec
@@ -112,6 +118,36 @@ inline const EngineSpec& engineSpec (EngineType type) noexcept
             { "tone", "Tone", 800.0f, 6000.0f, 2600.0f, U::hz, true, "Brightness" },
             { "snap", "Snap", 0.0f, 1.0f, 0.5f, U::percent, false, "Loud, quickly fading attack" },
             { "drive", "Drive", 0.0f, 1.0f, 0.0f, U::percent, false, "Saturation" } }} },
+        { EngineType::rimshot, "rimshot", "Rimshot", 5, {{
+            { "tune", "Tune", 200.0f, 1000.0f, 455.0f, U::hz, true, "Pitch of the lower ring (the upper is about two octaves up)" },
+            { "decay", "Decay", 0.01f, 0.4f, 0.05f, U::seconds, true, "How long the rim rings" },
+            { "tone", "Tone", 1000.0f, 14000.0f, 5000.0f, U::hz, true, "Brightness" },
+            { "click", "Click", 0.0f, 1.0f, 0.5f, U::percent, false, "Level of the stick click" },
+            { "drive", "Drive", 0.0f, 1.0f, 0.4f, U::percent, false, "Saturation, for a harder crack" } }} },
+        { EngineType::clave, "clave", "Clave", 4, {{
+            { "tune", "Tune", 1000.0f, 4000.0f, 2500.0f, U::hz, true, "Pitch of the wood" },
+            { "decay", "Decay", 0.01f, 0.3f, 0.06f, U::seconds, true, "How long the wood rings" },
+            { "click", "Click", 0.0f, 1.0f, 0.3f, U::percent, false, "Level of the attack click" },
+            { "drive", "Drive", 0.0f, 1.0f, 0.0f, U::percent, false, "Saturation" } }} },
+        { EngineType::shaker, "shaker", "Shaker", 4, {{
+            { "tone", "Tone", 2000.0f, 14000.0f, 7000.0f, U::hz, true, "Centre of the band of noise" },
+            { "attack", "Attack", 1.0f, 100.0f, 18.0f, U::milliseconds, true, "How long the shake takes to swell" },
+            { "decay", "Decay", 0.02f, 1.0f, 0.1f, U::seconds, true, "How long the shake fades" },
+            { "grain", "Grain", 0.0f, 1.0f, 0.4f, U::percent, false, "Smooth hiss against separate beads" } }} },
+        { EngineType::fm, "fm", "FM perc", 6, {{
+            { "tune", "Tune", 40.0f, 2000.0f, 180.0f, U::hz, true, "Pitch of the carrier" },
+            { "ratio", "Ratio", 0.5f, 8.0f, 1.41f, U::ratio, true, "Modulator pitch against the carrier: whole numbers are tonal, others metallic" },
+            { "amount", "FM", 0.0f, 1.0f, 0.5f, U::percent, false, "How much the modulator bends the carrier" },
+            { "decay", "Decay", 0.02f, 2.0f, 0.35f, U::seconds, true, "How long the hit rings" },
+            { "fmDecay", "FM decay", 0.005f, 1.0f, 0.06f, U::seconds, true, "How fast the FM fades, leaving a purer tone" },
+            { "drive", "Drive", 0.0f, 1.0f, 0.0f, U::percent, false, "Saturation" } }} },
+        { EngineType::sub, "sub", "808 sub", 6, {{
+            { "tune", "Tune", 30.0f, 90.0f, 45.0f, U::hz, true, "Pitch the sub settles on" },
+            { "decay", "Decay", 0.2f, 3.0f, 1.2f, U::seconds, true, "How long the sub booms" },
+            { "sweep", "Sweep", 0.0f, 24.0f, 5.0f, U::semitones, false, "How far above Tune the pitch starts" },
+            { "sweepTime", "Sweep time", 5.0f, 300.0f, 40.0f, U::milliseconds, true, "How fast the pitch falls to Tune" },
+            { "drive", "Drive", 0.0f, 1.0f, 0.2f, U::percent, false, "Saturation, so the sub is heard on small speakers" },
+            { "tone", "Tone", 100.0f, 4000.0f, 800.0f, U::hz, true, "Low-pass after the drive: lower is rounder" } }} },
     }};
 
     return specs[static_cast<std::size_t> (static_cast<int> (type))];
@@ -339,6 +375,46 @@ public:
                 auxCoeff = decayCoeff (0.05, sr); // snap
                 filterA.set (p[2], 2.5, sr);
                 break;
+
+            case EngineType::rimshot:
+                freqs[0] = p[0] / sr;
+                freqs[1] = p[0] * 3.66 / sr; // the 808's two bridged-T rings sit about this far apart
+                ampCoeff = decayCoeff (p[1], sr);
+                auxCoeff = decayCoeff (0.004, sr); // click
+                filterA.set (p[2], 0.7, sr);       // low-pass: brightness
+                filterB.set (2500.0, 0.7, sr);     // high-pass for the click
+                break;
+
+            case EngineType::clave:
+                freqs[0] = p[0] / sr;
+                ampCoeff = decayCoeff (p[1], sr);
+                auxCoeff = decayCoeff (0.002, sr); // click
+                filterA.set (p[0] * 2.0, 1.5, sr); // click is band-passed above the pitch
+                break;
+
+            case EngineType::shaker:
+                filterA.set (p[0], 1.2, sr);
+                filterB.set (p[0] * 0.5, 0.7, sr); // high-pass: no rumble
+                attackFrames = std::max<int64_t> (1, static_cast<int64_t> (p[1] * 0.001 * sr));
+                ampCoeff = decayCoeff (p[2], sr);
+                auxCoeff = decayCoeff (0.0015, sr); // each bead
+                auxEnv = 0.0;
+                break;
+
+            case EngineType::fm:
+                freqs[0] = p[0] / sr;
+                freqs[1] = p[0] * p[1] / sr;
+                ampCoeff = decayCoeff (p[3], sr);
+                auxCoeff = decayCoeff (p[4], sr);
+                break;
+
+            case EngineType::sub:
+                baseHz = p[0];
+                ampCoeff = decayCoeff (p[1], sr);
+                sweep = p[2];
+                pitchCoeff = std::exp (-1.0 / (p[3] * 0.001 * sr));
+                filterA.set (p[5], 0.7, sr);
+                break;
         }
     }
 
@@ -372,6 +448,11 @@ public:
             case EngineType::tom:    out = renderTom (level); break;
             case EngineType::clap:   out = renderClap (level); break;
             case EngineType::cowbell: out = renderCowbell (level); break;
+            case EngineType::rimshot: out = renderRimshot (level); break;
+            case EngineType::clave:   out = renderClave (level); break;
+            case EngineType::shaker:  out = renderShaker (level); break;
+            case EngineType::fm:      out = renderFm (level); break;
+            case EngineType::sub:     out = renderSub (level); break;
         }
 
         float g = gain;
@@ -518,6 +599,89 @@ private:
         return detail::drive (filterA.bandUnity() * env * 1.2, p[4]);
     }
 
+    double renderRimshot (double& level) noexcept
+    {
+        // Two rings far apart, a sharp click, and drive for the crack.
+        const double ring = (std::sin (detail::kTwoPi * phases[0]) * 0.6 + std::sin (detail::kTwoPi * phases[1]) * 0.4) * ampEnv;
+        advance (phases[0], freqs[0]);
+        advance (phases[1], freqs[1]);
+
+        filterB.process (noise());
+        const double click = filterB.high * auxEnv * static_cast<double> (p[3]) * 1.5;
+        level = std::max (ampEnv, auxEnv * static_cast<double> (p[3]));
+        ampEnv *= ampCoeff;
+        auxEnv *= auxCoeff;
+
+        filterA.process (detail::drive ((ring + click) * 1.4, p[4]));
+        return filterA.low * 0.8;
+    }
+
+    double renderClave (double& level) noexcept
+    {
+        // A short, pure ring with a band of click on top.
+        const double ring = std::sin (detail::kTwoPi * phases[0]) * ampEnv;
+        advance (phases[0], freqs[0]);
+
+        filterA.process (noise());
+        const double click = filterA.bandUnity() * auxEnv * static_cast<double> (p[2]) * 2.0;
+        level = std::max (ampEnv, auxEnv * static_cast<double> (p[2]));
+        ampEnv *= ampCoeff;
+        auxEnv *= auxCoeff;
+        return detail::drive (ring + click, p[3]) * 0.85;
+    }
+
+    double renderShaker (double& level) noexcept
+    {
+        // Noise that swells over the attack then fades; Grain breaks it into beads.
+        double env;
+        if (frame < attackFrames)
+        {
+            env = static_cast<double> (frame + 1) / static_cast<double> (attackFrames);
+            level = 1.0;
+        }
+        else
+        {
+            env = ampEnv;
+            level = ampEnv;
+            ampEnv *= ampCoeff;
+        }
+
+        // A new bead now and then: about one every 2 ms on average.
+        const double beadChance = 1.0 / (0.002 * sampleRate);
+        if ((noise() + 1.0) * 0.5 < beadChance)
+            auxEnv = 0.6 + 0.4 * std::abs (noise());
+        const double grain = p[3];
+        const double shape = (1.0 - grain) + grain * auxEnv * 2.2;
+        auxEnv *= auxCoeff;
+
+        filterA.process (noise());
+        filterB.process (filterA.bandUnity());
+        return filterB.high * env * shape * 1.2;
+    }
+
+    double renderFm (double& level) noexcept
+    {
+        // Two-operator FM: the modulator bends the carrier's phase, and its
+        // depth fades faster than the hit, so the tone gets purer as it rings.
+        const double index = static_cast<double> (p[2]) * 10.0 * auxEnv;
+        const double mod = std::sin (detail::kTwoPi * phases[1]);
+        const double out = std::sin (detail::kTwoPi * phases[0] + index * mod) * ampEnv;
+        advance (phases[0], freqs[0]);
+        advance (phases[1], freqs[1]);
+        level = ampEnv;
+        ampEnv *= ampCoeff;
+        auxEnv *= auxCoeff;
+        return detail::drive (out, p[5]) * 0.85;
+    }
+
+    double renderSub (double& level) noexcept
+    {
+        // A long sine that drops a little at the start, driven then rounded off.
+        const double body = sweptSine (level);
+        filterA.process (detail::drive (body, p[4]));
+        return filterA.low * 0.9;
+    }
+
     double sampleRate = 44100.0;
     EngineType type = EngineType::kick;
     ParamValues p {};
@@ -533,14 +697,22 @@ private:
     double auxEnv = 0.0, auxCoeff = 0.0;
     double pitchEnv = 0.0, pitchCoeff = 0.0;
     int clapsLeft = 0;
-    int64_t clapInterval = 1, nextClapFrame = 0;
+    int64_t clapInterval = 1, nextClapFrame = 0, attackFrames = 1;
     bool tailStarted = false;
     detail::Svf filterA, filterB;
 };
 
+// Where a track sends a copy of its sound (a reverb or delay bus), and how
+// loud: the gain already includes the track's volume and pan (post-fader).
+struct SendTarget
+{
+    GainRamp* gain = nullptr;
+    float* bus[2] { nullptr, nullptr };
+};
+
 // A track's sound: two voices, so a new hit can start while the last one fades
 // out over a few milliseconds instead of being cut with a click. The track's
-// filter and volume/pan follow.
+// bitcrusher, filter and volume/pan follow, then any sends.
 class DrumTrack
 {
 public:
@@ -578,16 +750,23 @@ public:
         return voices[current].isActive() ? voices[current].getFramesPlayed() : -1;
     }
 
-    // Adds numFrames to out[0..numOut) (mono on both sides, then filter and mix).
+    // Adds numFrames to out[0..numOut) (mono, crushed, on both sides, then
+    // filter and mix), and to each send's bus (frame i of out and of the buses
+    // line up).
     void render (float* const* out, int numOut, int numFrames, GainRamp* mix = nullptr,
-                 TrackFilter* filter = nullptr) noexcept
+                 TrackFilter* filter = nullptr, Bitcrusher* crusher = nullptr,
+                 const SendTarget* sends = nullptr, int numSends = 0) noexcept
     {
         if (! isActive())
             return;
 
+        const bool crush = crusher != nullptr && crusher->isOn();
+
         for (int i = 0; i < numFrames; ++i)
         {
-            const float s = voices[0].next() + voices[1].next();
+            float s = voices[0].next() + voices[1].next();
+            if (crush)
+                s = crusher->process (s);
             float frame[2] { s, s };
 
             if (filter != nullptr)
@@ -597,6 +776,16 @@ public:
             for (int ch = 0; ch < numOut && ch < 2; ++ch)
                 if (out[ch] != nullptr)
                     out[ch][i] += (ch == 0 ? g.left : g.right) * frame[ch];
+
+            for (int sIndex = 0; sIndex < numSends; ++sIndex)
+            {
+                const auto& send = sends[sIndex];
+                const StereoGain sg = send.gain != nullptr ? send.gain->next() : StereoGain {};
+                if (send.bus[0] != nullptr)
+                    send.bus[0][i] += sg.left * frame[0];
+                if (send.bus[1] != nullptr)
+                    send.bus[1][i] += sg.right * frame[1];
+            }
 
             if (! isActive())
                 return;

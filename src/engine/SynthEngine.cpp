@@ -7,6 +7,12 @@ SynthEngine::SynthEngine()
     for (auto& v : pendingVelocity)
         v.store (1.0f);
 
+    for (auto* bus : { &reverbBus, &delayBus })
+        for (auto& ch : *bus)
+            ch.assign ((size_t) kChunkFrames, 0.0f);
+
+    setSendFx ({});
+
     for (int i = 0; i < drumsynth::kNumTracks; ++i)
         setSound (i, drumsynth::defaultTrackSound (i));
 }
@@ -65,6 +71,59 @@ void SynthEngine::setFilter (int track, drumsynth::FilterType type, float cutoff
     t.filterResonance = drumsynth::clampResonance (resonance);
 }
 
+void SynthEngine::setCrush (int track, float bits, float rateHz)
+{
+    if (track < 0 || track >= drumsynth::kNumTracks)
+        return;
+
+    auto& t = tracks[(size_t) track];
+    t.crushBits = drumsynth::clampCrushBits (bits);
+    t.crushRate = drumsynth::clampCrushRate (rateHz);
+}
+
+void SynthEngine::setSends (int track, float reverbAmount, float delayAmount)
+{
+    if (track < 0 || track >= drumsynth::kNumTracks)
+        return;
+
+    auto& t = tracks[(size_t) track];
+    t.reverbSend = drumsynth::clampSend (reverbAmount);
+    t.delaySend = drumsynth::clampSend (delayAmount);
+}
+
+drumsynth::SendFxSettings SynthEngine::getSendFx() const
+{
+    drumsynth::SendFxSettings s;
+    s.reverbSize = reverbSize.load();
+    s.reverbTone = reverbTone.load();
+    s.reverbLevel = reverbLevel.load();
+    s.delayTime = drumsynth::toDelaySync (delayTime.load());
+    s.delayFeedback = delayFeedback.load();
+    s.delayTone = delayTone.load();
+    s.delayLevel = delayLevel.load();
+    return s;
+}
+
+void SynthEngine::setSendFx (const drumsynth::SendFxSettings& settings)
+{
+    const auto s = drumsynth::clampSendFx (settings);
+    reverbSize = s.reverbSize;
+    reverbTone = s.reverbTone;
+    reverbLevel = s.reverbLevel;
+    delayTime = (int) s.delayTime;
+    delayFeedback = s.delayFeedback;
+    delayTone = s.delayTone;
+    delayLevel = s.delayLevel;
+}
+
+bool SynthEngine::isSounding() const
+{
+    for (const auto& t : tracks)
+        if (t.framesPlayed.load() >= 0)
+            return true;
+    return effectsSounding.load();
+}
+
 void SynthEngine::trigger (int track, float velocity)
 {
     if (track < 0 || track >= drumsynth::kNumTracks)
@@ -98,20 +157,80 @@ void SynthEngine::hit (Track& t, float velocity) noexcept
     t.voices.trigger (drumsynth::toEngineType (t.engine.load()), readParams (t), velocity);
 }
 
+void SynthEngine::updateTargets (Track& t) noexcept
+{
+    const auto gains = drumsynth::trackGains (t.volumeDb.load(), t.pan.load());
+    auto scaled = [gains] (float amount) { return drumsynth::StereoGain { gains.left * amount, gains.right * amount }; };
+
+    t.mix.setTarget (gains);
+    t.reverbMix.setTarget (scaled (t.reverbSend.load()));
+    t.delayMix.setTarget (scaled (t.delaySend.load()));
+    t.filter.setParameters ((drumsynth::FilterType) t.filterType.load(), t.filterCutoff.load(), t.filterResonance.load());
+    t.crusher.setParameters (t.crushBits.load(), t.crushRate.load());
+}
+
+void SynthEngine::snapIfSilent (Track& t) noexcept
+{
+    // Nothing playing, so jump; ramps only matter while sounding.
+    if (t.voices.isActive())
+        return;
+
+    t.mix.snap();
+    t.reverbMix.snap();
+    t.delayMix.snap();
+    t.filter.snap();
+    t.filter.reset();
+    t.crusher.reset();
+}
+
+void SynthEngine::updateEffects (bool snap) noexcept
+{
+    reverb.setParameters (reverbSize.load(), reverbTone.load());
+    delay.setParameters (drumsynth::delaySeconds (drumsynth::toDelaySync (delayTime.load()), currentBpm.load()),
+                         delayFeedback.load(), delayTone.load());
+
+    // A gentle square law, so the middle of the knob is not too loud.
+    auto level = [] (float v) { const float g = drumsynth::clampSend (v); return drumsynth::StereoGain { g * g, g * g }; };
+    reverbReturn.setTarget (level (reverbLevel.load()));
+    delayReturn.setTarget (level (delayLevel.load()));
+
+    if (snap)
+    {
+        delay.snap();
+        reverbReturn.snap();
+        delayReturn.snap();
+    }
+}
+
 void SynthEngine::prepare (double outputSampleRate)
 {
     outputRate.store (outputSampleRate > 0 ? outputSampleRate : 44100.0);
+    const double rate = outputRate.load();
 
-    // Called before the audio callback starts, so touching the voices is safe.
+    // Called before the audio callback starts, so touching the voices and
+    // effects (and allocating their delay lines) is safe.
     for (auto& t : tracks)
     {
-        t.voices.prepare (outputRate.load());
-        t.mix.setTarget (drumsynth::trackGains (t.volumeDb.load(), t.pan.load()));
-        t.mix.prepare (outputRate.load());
-        t.filter.setParameters ((drumsynth::FilterType) t.filterType.load(), t.filterCutoff.load(), t.filterResonance.load());
-        t.filter.prepare (outputRate.load());
+        t.voices.prepare (rate);
+        t.mix.prepare (rate);
+        t.reverbMix.prepare (rate);
+        t.delayMix.prepare (rate);
+        t.filter.prepare (rate);
+        t.crusher.prepare (rate);
+        updateTargets (t);
+        t.mix.snap();
+        t.reverbMix.snap();
+        t.delayMix.snap();
+        t.filter.snap();
         t.framesPlayed.store (-1);
     }
+
+    reverb.prepare (rate);
+    delay.prepare (rate);
+    reverbReturn.prepare (rate, 0.05);
+    delayReturn.prepare (rate, 0.05);
+    updateEffects (true);
+    effectsSounding.store (false);
 }
 
 void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
@@ -121,19 +240,38 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
     const bool stopEverything = pendingStopAll.exchange (0) != 0;
     const int numOut = std::min (2, numOutputs);
 
+    // The send buses hold kChunkFrames, so a longer block goes in chunks.
+    // Events are sorted by offset, so each chunk takes the next run of them.
+    int start = 0, firstEvent = 0;
+    while (start < numFrames)
+    {
+        const int n = std::min (kChunkFrames, numFrames - start);
+        int lastEvent = firstEvent;
+        while (lastEvent < numEvents && events[lastEvent].offset < start + n)
+            ++lastEvent;
+
+        renderChunk (outputs, numOut, start, n, events + firstEvent, lastEvent - firstEvent,
+                     start == 0 ? triggers : 0u, start == 0 && stopEverything);
+        start += n;
+        firstEvent = lastEvent;
+    }
+}
+
+void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int numFrames,
+                               const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything)
+{
+    for (auto* bus : { &reverbBus, &delayBus })
+        for (auto& ch : *bus)
+            std::fill (ch.begin(), ch.begin() + numFrames, 0.0f);
+
+    drumsynth::SendTarget sends[2];
+
     for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         auto& t = tracks[(size_t) i];
 
-        t.mix.setTarget (drumsynth::trackGains (t.volumeDb.load(), t.pan.load()));
-        t.filter.setParameters ((drumsynth::FilterType) t.filterType.load(), t.filterCutoff.load(), t.filterResonance.load());
-        if (! t.voices.isActive())
-        {
-            // Nothing playing, so jump; ramps only matter while sounding.
-            t.mix.snap();
-            t.filter.snap();
-            t.filter.reset();
-        }
+        updateTargets (t);
+        snapIfSilent (t);
 
         // Muted or left out by solo just now: fade out what is still ringing.
         const bool silencedNow = t.silenced.load();
@@ -153,9 +291,17 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
 
             float* segment[2] {};
             for (int ch = 0; ch < numOut; ++ch)
-                segment[ch] = outputs[ch] != nullptr ? outputs[ch] + cursor : nullptr;
+                segment[ch] = outputs[ch] != nullptr ? outputs[ch] + start + cursor : nullptr;
 
-            t.voices.render (segment, numOut, frame - cursor, &t.mix, &t.filter);
+            sends[0].gain = &t.reverbMix;
+            sends[1].gain = &t.delayMix;
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                sends[0].bus[ch] = reverbBus[ch].data() + cursor;
+                sends[1].bus[ch] = delayBus[ch].data() + cursor;
+            }
+
+            t.voices.render (segment, numOut, frame - cursor, &t.mix, &t.filter, &t.crusher, sends, 2);
             cursor = frame;
         };
 
@@ -164,19 +310,37 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
             if (events[e].track != i)
                 continue;
 
-            renderUntil (events[e].offset);
+            renderUntil (events[e].offset - start);
             hit (t, 1.0f);
         }
 
         renderUntil (numFrames);
-
-        if (! t.voices.isActive())
-        {
-            t.mix.snap();
-            t.filter.snap();
-            t.filter.reset();
-        }
+        snapIfSilent (t);
 
         t.framesPlayed.store (t.voices.getFramesPlayed());
     }
+
+    // The shared effects, added on top of the dry mix.
+    updateEffects (false);
+    if (stopEverything)
+    {
+        reverb.clear();
+        delay.clear();
+    }
+
+    reverb.process (reverbBus[0].data(), reverbBus[1].data(), numFrames);
+    delay.process (delayBus[0].data(), delayBus[1].data(), numFrames);
+
+    for (auto [bus, ret] : { std::pair { &reverbBus, &reverbReturn }, std::pair { &delayBus, &delayReturn } })
+    {
+        for (int f = 0; f < numFrames; ++f)
+        {
+            const auto g = ret->next();
+            for (int ch = 0; ch < numOut; ++ch)
+                if (outputs[ch] != nullptr)
+                    outputs[ch][start + f] += (ch == 0 ? g.left : g.right) * (*bus)[(size_t) ch][(size_t) f];
+        }
+    }
+
+    effectsSounding.store (reverb.isActive() || delay.isActive());
 }

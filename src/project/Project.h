@@ -3,6 +3,7 @@
 #include "DrumSynth.h"
 #include "MidiMap.h"
 #include "Mixer.h"
+#include "SendFx.h"
 #include "Timing.h"
 #include "TrackFx.h"
 
@@ -25,6 +26,10 @@ struct TrackState
     drumsynth::FilterType filterType = drumsynth::FilterType::off;
     float filterCutoff = drumsynth::kDefaultCutoffHz;
     float filterResonance = drumsynth::kDefaultResonance;
+    float crushBits = drumsynth::kMaxCrushBits;   // max = off
+    float crushRate = drumsynth::kMaxCrushRateHz; // max = off
+    float reverbSend = 0.0f;
+    float delaySend = 0.0f;
     juce::String name;                 // empty = default "Track N"
 };
 
@@ -38,6 +43,7 @@ struct ProjectState
 
     double bpm = 120.0;
     std::array<TrackState, drumsynth::kNumTracks> tracks;
+    drumsynth::SendFxSettings effects; // the shared reverb and delay
 };
 
 // A project is one JSON file, "<name>.drumsynth". There are no samples to
@@ -45,7 +51,11 @@ struct ProjectState
 namespace project
 {
 constexpr const char* extension = ".drumsynth";
-constexpr int formatVersion = 1;
+// 2 added the rimshot, clave, shaker, FM and 808 sub engines, the
+// bitcrusher, and the reverb and delay. Version 1 files still load (with no
+// crush and no sends). Older apps refuse version 2 files, rather than
+// silently swapping a new engine for their default.
+constexpr int formatVersion = 2;
 
 // Saves state to file (its folder is created if needed). Returns an error
 // message, or empty on success.

@@ -224,12 +224,116 @@ static void testTwoBarPatterns()
     scratch.deleteRecursively();
 }
 
+static void testNewSoundsAndEffects()
+{
+    const auto scratch = scratchFolder ("drumsynth-project-fx-");
+    using drumsynth::EngineType;
+
+    ProjectState state;
+    state.tracks[0].sound = { EngineType::sub, drumsynth::defaultParams (EngineType::sub) };
+    state.tracks[0].sound.params[(size_t) param (EngineType::sub, "decay")] = 2.5f;
+    state.tracks[1].sound = { EngineType::rimshot, drumsynth::defaultParams (EngineType::rimshot) };
+    state.tracks[2].sound = { EngineType::shaker, drumsynth::defaultParams (EngineType::shaker) };
+    state.tracks[3].sound = { EngineType::clave, drumsynth::defaultParams (EngineType::clave) };
+    state.tracks[4].sound = { EngineType::fm, drumsynth::defaultParams (EngineType::fm) };
+    state.tracks[4].sound.params[(size_t) param (EngineType::fm, "ratio")] = 3.5f;
+
+    state.tracks[1].crushBits = 6.5f;
+    state.tracks[1].crushRate = 8000.0f;
+    state.tracks[1].reverbSend = 0.4f;
+    state.tracks[2].delaySend = 0.7f;
+
+    state.effects.reverbSize = 0.9f;
+    state.effects.reverbTone = 0.2f;
+    state.effects.reverbLevel = 0.5f;
+    state.effects.delayTime = drumsynth::DelaySync::d16d;
+    state.effects.delayFeedback = 0.6f;
+    state.effects.delayTone = 0.3f;
+    state.effects.delayLevel = 0.7f;
+
+    const auto file = scratch.getChildFile ("fx.drumsynth");
+    CHECK (project::save (state, file).isEmpty());
+    const auto json = file.loadFileAsString();
+    CHECK (json.contains ("\"version\": 2"));
+    CHECK (json.contains ("\"engine\": \"sub\""));
+    CHECK (json.contains ("\"time\": \"1/16d\""));
+
+    ProjectState back;
+    CHECK (project::load (file, back).isEmpty());
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
+    {
+        const auto& a = state.tracks[(size_t) i];
+        const auto& b = back.tracks[(size_t) i];
+        CHECK (a.sound.engine == b.sound.engine);
+        for (size_t p = 0; p < a.sound.params.size(); ++p)
+            CHECK (std::abs (a.sound.params[p] - b.sound.params[p]) < 1e-5f);
+        CHECK (juce::approximatelyEqual (a.crushBits, b.crushBits));
+        CHECK (juce::approximatelyEqual (a.crushRate, b.crushRate));
+        CHECK (juce::approximatelyEqual (a.reverbSend, b.reverbSend));
+        CHECK (juce::approximatelyEqual (a.delaySend, b.delaySend));
+    }
+    CHECK (back.effects == state.effects);
+
+    scratch.deleteRecursively();
+}
+
+static void testVersionOneFilesStillLoad()
+{
+    const auto scratch = scratchFolder ("drumsynth-project-v1-");
+
+    // Saved by DrumSynth 0.1: no crush, sends or effects anywhere.
+    const auto file = scratch.getChildFile ("old.drumsynth");
+    file.replaceWithText (R"({ "app": "DrumSynth", "version": 1, "bpm": 100,
+        "tracks": [
+            { "engine": "kick", "params": { "tune": 48 }, "noteValue": 16, "steps": 16, "pattern": "1111",
+              "muted": false, "soloed": false, "volumeDb": -3, "pan": 0, "filterType": "lowpass",
+              "filterCutoffHz": 800, "filterResonance": 0.2 },
+            { "engine": "snare", "params": {}, "pattern": "1010" }
+        ] })");
+
+    ProjectState state;
+    CHECK (project::load (file, state).isEmpty());
+    CHECK (state.tracks[0].sound.engine == drumsynth::EngineType::kick);
+    CHECK (state.tracks[0].stepMask == 0x1111u);
+    CHECK (state.tracks[0].filterType == drumsynth::FilterType::lowPass);
+
+    // Everything new is off, so the project sounds as it did.
+    for (const auto& t : state.tracks)
+    {
+        CHECK (! drumsynth::crushBitsOn (t.crushBits));
+        CHECK (! drumsynth::crushRateOn (t.crushRate));
+        CHECK (juce::exactlyEqual (t.reverbSend, 0.0f));
+        CHECK (juce::exactlyEqual (t.delaySend, 0.0f));
+    }
+    CHECK (state.effects == drumsynth::SendFxSettings {});
+
+    // Bad values in a newer file are repaired.
+    const auto odd = scratch.getChildFile ("odd.drumsynth");
+    odd.replaceWithText (R"({ "app": "DrumSynth", "version": 2,
+        "tracks": [ { "engine": "fm", "crushBits": 0.5, "crushRateHz": 1e9, "reverbSend": 7, "delaySend": -2 } ],
+        "reverb": { "size": 5, "tone": "loud" },
+        "delay": { "time": "1/7", "feedback": 3 } })");
+    CHECK (project::load (odd, state).isEmpty());
+    CHECK (state.tracks[0].sound.engine == drumsynth::EngineType::fm);
+    CHECK (juce::approximatelyEqual (state.tracks[0].crushBits, drumsynth::kMinCrushBits));
+    CHECK (juce::approximatelyEqual (state.tracks[0].crushRate, drumsynth::kMaxCrushRateHz));
+    CHECK (juce::approximatelyEqual (state.tracks[0].reverbSend, 1.0f));
+    CHECK (juce::approximatelyEqual (state.tracks[0].delaySend, 0.0f));
+    CHECK (juce::approximatelyEqual (state.effects.reverbSize, 1.0f));
+    CHECK (state.effects.delayTime == drumsynth::SendFxSettings {}.delayTime);
+    CHECK (juce::approximatelyEqual (state.effects.delayFeedback, drumsynth::kMaxDelayFeedback));
+
+    scratch.deleteRecursively();
+}
+
 int main()
 {
     testRoundTrip();
     testDefaultsAndRepairs();
     testErrors();
     testTwoBarPatterns();
+    testNewSoundsAndEffects();
+    testVersionOneFilesStillLoad();
 
     if (failures == 0)
         std::printf ("All project tests passed\n");

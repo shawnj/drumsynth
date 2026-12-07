@@ -6,8 +6,9 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 
 ## Features
 
-- 6 tracks, each with a synth engine: Kick, Snare, Hi-hat, Tom, Clap or Cowbell. A new project starts as a kit: kick, snare, closed hat, open hat, tom and clap.
-- A sound editor per track with the engine's knobs, a filter (low-pass, high-pass or band-pass with cutoff and resonance), and a picture of one hit that follows playback
+- 6 tracks, each with one of 11 synth engines: Kick, Snare, Hi-hat, Tom, Clap, Cowbell, Rimshot, Clave, Shaker, FM perc or 808 sub. A new project starts as a kit: kick, snare, closed hat, open hat, tom and clap.
+- A sound editor per track with the engine's knobs, a filter (low-pass, high-pass or band-pass with cutoff and resonance), a bitcrusher (bit depth and sample rate), sends to the shared reverb and delay, and a picture of one hit that follows playback
+- A shared reverb (size, tone, level) and a tempo-synced delay (note length, feedback, tone, level) that every track can send to
 - A drum player with one lane per track. Each lane has its own note value (1/4, 1/8 or 1/16), length (1 or 2 bars, or any step count from 1 to 32), volume, pan, mute and solo.
 - MIDI input: notes 36 to 41 (C1 to F1) trigger Tracks 1 to 6 by default, with velocity. You can change the mapping in Settings.
 - Export the pattern to WAV or AIFF, with optional stems per track
@@ -23,12 +24,23 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 | Tom | Tune, Decay, Sweep, Sweep time, Noise, Drive | Like the kick, with a smaller pitch sweep and stick noise |
 | Clap | Tone, Decay, Spread, Claps, Ring | Bursts of band-passed noise a few milliseconds apart, then a tail |
 | Cowbell | Tune, Decay, Tone, Snap, Drive | Two square waves a fifth or so apart through a band-pass filter |
+| Rimshot | Tune, Decay, Tone, Click, Drive | Two short sine rings far apart, a high-passed click, and drive for the crack |
+| Clave | Tune, Decay, Click, Drive | One short, pure sine ring with a band of click on top |
+| Shaker | Tone, Attack, Decay, Grain | Band-passed noise that swells and fades; Grain breaks it into separate beads |
+| FM perc | Tune, Ratio, FM, Decay, FM decay, Drive | Two-operator FM. Whole-number ratios sound tonal (bells, toms), others metallic. The FM fades faster than the hit, so the tone gets purer as it rings. |
+| 808 sub | Tune, Decay, Sweep, Sweep time, Drive, Tone | A long sine boom with a small pitch drop, driven then rounded off by a low-pass |
+
+### Effects
+
+- **Bitcrusher (per track):** **Bits** lowers the bit depth and **Rate** resamples the sound to a lower rate. Both are off at the top of their range (16 bits, 48 kHz). It comes before the track's filter.
+- **Reverb and delay (shared):** each track has a **Reverb** and a **Delay** send knob in the sound editor. Sends are post-fader, so they follow the track's volume, pan and mute. The strip under the sound editor sets the shared reverb (Size, Tone, Level) and delay (Time as a note length from 1/32 to 1/2, Feedback, Tone, Level). The delay follows the tempo.
 
 ### Status
 
 | Version | Scope | State |
 | --- | --- | --- |
-| v0.1 | App shell from Sampler, six synth engines, sound editor, sequencer, mixer, MIDI, projects, export, CI | In review |
+| v0.1 | App shell from Sampler, six synth engines, sound editor, sequencer, mixer, MIDI, projects, export, CI | Done |
+| v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | In review |
 
 Ideas for later versions:
 
@@ -42,9 +54,9 @@ Ideas for later versions:
 - **Choose a sound:** select a track tab (or click a lane), pick an **Engine**, and turn its knobs. Hover over a knob to see its value; double-click it to go back to the default. **Reset** sets every knob of the engine back to its default.
 - **Hear it:** click **Preview**, click the picture of the hit, or play the track's MIDI note (36 to 41 by default).
 - **Program a beat:** click steps in a lane to turn them on, or drag across steps to paint several. Set each lane's note value (4ths, 8ths, 16ths) and length, then press **Play**. Lanes with different lengths cycle independently, so a 3-step lane against a 16-step lane gives a polyrhythm. **M** mutes a lane and **S** solos it.
-- **Mix:** each lane has volume and pan knobs. The filter is in the sound editor.
+- **Mix:** each lane has volume and pan knobs. The filter, bitcrusher and reverb/delay sends are in the sound editor, and the shared reverb and delay are in the strip below it.
 - **Rename a track:** double-click its name in the lane.
-- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.drumsynth` file (by default in `~/Music/DrumSynth/Projects`). It saves every track's engine and knobs, filter, lane patterns, note values, step counts, volume, pan, mute, solo, names and BPM. The last project reopens when you start the app. You can also drop a `.drumsynth` file onto the window.
+- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.drumsynth` file (by default in `~/Music/DrumSynth/Projects`). Projects from v0.1 open as they were, with the new effects off; v0.1 cannot open projects saved by v0.2. It saves every track's engine and knobs, filter, bitcrusher, reverb and delay sends, the shared reverb and delay settings, lane patterns, note values, step counts, volume, pan, mute, solo, names and BPM. The last project reopens when you start the app. You can also drop a `.drumsynth` file onto the window.
 - **Export:** click **Export** to render the pattern (one full cycle of all lanes, or a set number of bars) to WAV or AIFF, with optional stems.
 - **Play/Stop:** press Space.
 - **Tempo:** change the BPM at any time; lanes stay in sync.

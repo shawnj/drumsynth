@@ -46,7 +46,7 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
-            setResizeLimits (900, 780, 4000, 3000);
+            setResizeLimits (1020, 780, 4000, 3000); // the sound editor's row of knobs needs 1020
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
         }

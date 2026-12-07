@@ -6,6 +6,7 @@
 #include "PatternLength.h"
 #include "Mixer.h"
 #include "Timing.h"
+#include "SendFx.h"
 #include "Sequencer.h"
 #include "TrackFx.h"
 
@@ -795,6 +796,301 @@ static void testTrackAppliesMixAndFilter()
     CHECK (energy (fl) < energy (mono) * 0.25);
 }
 
+static void testNewEngines()
+{
+    constexpr double sr = 48000.0;
+
+    // 808 sub: settles on its pitch and rings far longer than the kick.
+    {
+        auto params = defaultParams (EngineType::sub);
+        params[(size_t) paramIndex (EngineType::sub, "tune")] = 50.0f;
+        params[(size_t) paramIndex (EngineType::sub, "drive")] = 0.0f;
+        params[(size_t) paramIndex (EngineType::sub, "sweep")] = 12.0f;
+        params[(size_t) paramIndex (EngineType::sub, "sweepTime")] = 100.0f;
+        const auto hit = renderHit (EngineType::sub, params, sr);
+        CHECK (near (measuredHz (hit, 24000, 48000, sr), 50.0, 1.0));
+        CHECK (measuredHz (hit, 0, 4800, sr) > 60.0); // starts above, by the sweep
+        CHECK (hit.size() > 2 * renderHit (EngineType::kick, defaultParams (EngineType::kick), sr).size());
+    }
+
+    // Clave: a short ring at its pitch.
+    {
+        auto params = defaultParams (EngineType::clave);
+        params[(size_t) paramIndex (EngineType::clave, "tune")] = 2000.0f;
+        params[(size_t) paramIndex (EngineType::clave, "click")] = 0.0f;
+        params[(size_t) paramIndex (EngineType::clave, "decay")] = 0.3f;
+        const auto hit = renderHit (EngineType::clave, params, sr);
+        CHECK (near (measuredHz (hit, 0, 4800, sr), 2000.0, 20.0));
+        CHECK (hit.size() < (size_t) (sr * 0.5));
+    }
+
+    // FM with no modulation is a plain sine at Tune; with modulation it is
+    // brighter (more zero crossings early on).
+    {
+        auto plain = defaultParams (EngineType::fm);
+        plain[(size_t) paramIndex (EngineType::fm, "tune")] = 300.0f;
+        plain[(size_t) paramIndex (EngineType::fm, "amount")] = 0.0f;
+        const auto pure = renderHit (EngineType::fm, plain, sr);
+        CHECK (near (measuredHz (pure, 0, 9600, sr), 300.0, 2.0));
+
+        auto bright = plain;
+        bright[(size_t) paramIndex (EngineType::fm, "amount")] = 1.0f;
+        bright[(size_t) paramIndex (EngineType::fm, "ratio")] = 3.5f;
+        bright[(size_t) paramIndex (EngineType::fm, "fmDecay")] = 1.0f;
+        CHECK (measuredHz (renderHit (EngineType::fm, bright, sr), 0, 2400, sr) > 450.0);
+    }
+
+    // Shaker: a longer attack puts the loudest point later.
+    {
+        auto loudestAt = [] (const std::vector<float>& v)
+        {
+            return (size_t) std::distance (v.begin(), std::max_element (v.begin(), v.end(), [] (float a, float b) { return std::abs (a) < std::abs (b); }));
+        };
+        auto quick = defaultParams (EngineType::shaker), slow = quick;
+        quick[(size_t) paramIndex (EngineType::shaker, "attack")] = 1.0f;
+        slow[(size_t) paramIndex (EngineType::shaker, "attack")] = 80.0f;
+        CHECK (loudestAt (renderHit (EngineType::shaker, quick, sr)) < (size_t) (sr * 0.03));
+        CHECK (loudestAt (renderHit (EngineType::shaker, slow, sr)) > (size_t) (sr * 0.04));
+    }
+
+    // Rimshot: short by default.
+    CHECK (renderHit (EngineType::rimshot, defaultParams (EngineType::rimshot), sr).size() < (size_t) (sr * 0.15));
+
+    // Engine numbers are stable (projects store ids, but keep them anyway).
+    CHECK (toEngineType (6) == EngineType::rimshot);
+    CHECK (toEngineType (10) == EngineType::sub);
+    CHECK (engineFromId ("fm") == EngineType::fm);
+}
+
+static void testBitcrusher()
+{
+    CHECK (clampCrushBits (40.0f) == kMaxCrushBits);
+    CHECK (clampCrushBits (std::nanf ("")) == kMaxCrushBits);
+    CHECK (clampCrushRate (1.0f) == kMinCrushRateHz);
+    CHECK (! crushBitsOn (16.0f) && crushBitsOn (8.0f));
+    CHECK (! crushRateOn (kMaxCrushRateHz) && crushRateOn (8000.0f));
+
+    // Off: the sound passes through untouched.
+    Bitcrusher off;
+    off.prepare (48000.0);
+    off.setParameters (kMaxCrushBits, kMaxCrushRateHz);
+    CHECK (! off.isOn());
+    for (int i = 0; i < 100; ++i)
+    {
+        const float x = std::sin ((float) i * 0.1f) * 0.8f;
+        CHECK (off.process (x) == x);
+    }
+
+    // 2 bits: only a few levels are left.
+    Bitcrusher bits;
+    bits.prepare (48000.0);
+    bits.setParameters (2.0f, kMaxCrushRateHz);
+    CHECK (bits.isOn());
+    std::vector<float> levels;
+    for (int i = 0; i < 1000; ++i)
+    {
+        const float y = bits.process (std::sin ((float) i * 0.01f) * 0.99f);
+        if (std::find (levels.begin(), levels.end(), y) == levels.end())
+            levels.push_back (y);
+    }
+    CHECK (levels.size() <= 5);
+
+    // 1 kHz at 48 kHz: each value is held for 48 frames.
+    Bitcrusher rate;
+    rate.prepare (48000.0);
+    rate.setParameters (kMaxCrushBits, 1000.0f);
+    int changes = 0;
+    float last = rate.process (0.0f);
+    for (int i = 1; i < 4800; ++i)
+    {
+        const float y = rate.process ((float) i / 4800.0f);
+        if (std::abs (y - last) > 0.0f)
+            ++changes;
+        last = y;
+    }
+    CHECK (changes >= 99 && changes <= 101);
+
+    // A track's crusher changes what it plays.
+    DrumTrack plain, crushed;
+    plain.prepare (48000.0);
+    crushed.prepare (48000.0);
+    Bitcrusher crusher;
+    crusher.prepare (48000.0);
+    crusher.setParameters (3.0f, 4000.0f);
+    plain.trigger (EngineType::snare, defaultParams (EngineType::snare), 1.0f);
+    crushed.trigger (EngineType::snare, defaultParams (EngineType::snare), 1.0f);
+    std::vector<float> pl (2000, 0.0f), pr (2000, 0.0f), cl (2000, 0.0f), cr (2000, 0.0f);
+    float* pout[2] { pl.data(), pr.data() };
+    float* cout[2] { cl.data(), cr.data() };
+    plain.render (pout, 2, 2000);
+    crushed.render (cout, 2, 2000, nullptr, nullptr, &crusher);
+    CHECK (pl != cl);
+    CHECK (allFinite (cl));
+}
+
+static void testDelaySync()
+{
+    CHECK (near (delaySeconds (DelaySync::d8, 120.0), 0.25));
+    CHECK (near (delaySeconds (DelaySync::d8d, 120.0), 0.375));
+    CHECK (near (delaySeconds (DelaySync::d16t, 120.0), 0.125 * 2.0 / 3.0));
+    CHECK (near (delaySeconds (DelaySync::d4, 60.0), 1.0));
+    CHECK (near (delaySeconds (DelaySync::d2, 20.0), kMaxDelaySeconds)); // capped
+    CHECK (near (delaySeconds (DelaySync::d4, std::nan ("")), 0.5));     // bad tempo: 120
+
+    for (int i = 0; i < kNumDelaySyncs; ++i)
+    {
+        const auto sync = static_cast<DelaySync> (i);
+        CHECK (delaySyncFromId (delaySyncSpec (sync).id) == sync);
+        if (i > 0)
+            CHECK (delaySyncSpec (sync).quarters > delaySyncSpec (static_cast<DelaySync> (i - 1)).quarters);
+    }
+    CHECK (delaySyncFromId ("nope", DelaySync::d4) == DelaySync::d4);
+    CHECK (toDelaySync (99) == DelaySync::d8d);
+
+    SendFxSettings wild;
+    wild.reverbSize = 3.0f;
+    wild.delayFeedback = 1.0f;
+    wild.delayLevel = std::nanf ("");
+    wild.delayTime = static_cast<DelaySync> (42);
+    const auto clamped = clampSendFx (wild);
+    CHECK (clamped.reverbSize == 1.0f);
+    CHECK (clamped.delayFeedback == kMaxDelayFeedback);
+    CHECK (clamped.delayLevel == SendFxSettings {}.delayLevel);
+    CHECK (clamped.delayTime == DelaySync::d8d);
+    CHECK (clampSend (-1.0f) == 0.0f && clampSend (2.0f) == 1.0f);
+}
+
+static void testDelayEchoes()
+{
+    constexpr double sr = 48000.0;
+    StereoDelay delay;
+    delay.prepare (sr);
+    delay.setParameters (0.25, 0.5f, 1.0f); // bright repeats, so the echoes keep their shape
+    delay.snap();
+    CHECK (near (delay.getDelayFrames(), 12000.0, 0.5));
+    CHECK (! delay.isActive());
+
+    const int n = 48000;
+    std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f);
+    l[0] = 1.0f;
+    r[0] = 1.0f;
+    delay.process (l.data(), r.data(), n);
+    CHECK (allFinite (l));
+
+    // The input itself is not passed through (the bus is wet only).
+    CHECK (std::abs (l[0]) < 1.0e-6f);
+
+    auto peakNear = [&l] (int at)
+    {
+        float peak = 0.0f;
+        for (int i = at - 20; i < at + 20; ++i)
+            peak = std::max (peak, std::abs (l[(size_t) i]));
+        return peak;
+    };
+    const float first = peakNear (12000), second = peakNear (24000), third = peakNear (36000);
+    CHECK (first > 0.3f);
+    CHECK (second < first && second > first * 0.3f);
+    CHECK (third < second);
+    // Nothing between the echoes.
+    CHECK (peakNear (6000) < 1.0e-4f && peakNear (18000) < 1.0e-4f);
+
+    // Left alone, the echoes die away and the delay goes idle.
+    std::vector<float> quietL (4800, 0.0f), quietR (4800, 0.0f);
+    int blocks = 0;
+    while (delay.isActive() && blocks < 200)
+    {
+        std::fill (quietL.begin(), quietL.end(), 0.0f);
+        std::fill (quietR.begin(), quietR.end(), 0.0f);
+        delay.process (quietL.data(), quietR.data(), 4800);
+        ++blocks;
+    }
+    CHECK (! delay.isActive());
+
+    // A new time glides rather than jumps.
+    delay.setParameters (0.5, 0.5f, 1.0f);
+    std::fill (quietL.begin(), quietL.end(), 0.0f);
+    quietL[0] = 1.0f;
+    delay.process (quietL.data(), quietR.data(), 480);
+    CHECK (delay.getDelayFrames() > 12000.0 && delay.getDelayFrames() < 24000.0);
+}
+
+static void testReverbTail()
+{
+    constexpr double sr = 48000.0;
+    auto tailLength = [sr] (float size)
+    {
+        Reverb reverb;
+        reverb.prepare (sr);
+        reverb.setParameters (size, 0.5f);
+
+        std::vector<float> l (480, 0.0f), r (480, 0.0f);
+        l[0] = r[0] = 1.0f;
+        int frames = 0;
+        float peak = 0.0f;
+        bool finite = true;
+        while ((frames == 0 || reverb.isActive()) && frames < (int) (sr * 30.0))
+        {
+            reverb.process (l.data(), r.data(), 480);
+            for (size_t i = 0; i < l.size(); ++i)
+            {
+                peak = std::max ({ peak, std::abs (l[i]), std::abs (r[i]) });
+                finite = finite && std::isfinite (l[i]) && std::isfinite (r[i]);
+            }
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            frames += 480;
+        }
+        CHECK (finite);
+        CHECK (peak > 1.0e-3f && peak < 1.0f);
+        return frames;
+    };
+
+    const int small = tailLength (0.0f), big = tailLength (1.0f);
+    CHECK (small > (int) (sr * 0.2));
+    CHECK (big > 2 * small);
+    CHECK (big < (int) (sr * 30.0)); // it does end
+
+    // Stereo: the two sides differ.
+    Reverb reverb;
+    reverb.prepare (sr);
+    reverb.setParameters (0.6f, 0.6f);
+    std::vector<float> l (9600, 0.0f), r (9600, 0.0f);
+    l[0] = r[0] = 1.0f;
+    reverb.process (l.data(), r.data(), 9600);
+    CHECK (l != r);
+}
+
+static void testTrackSends()
+{
+    const auto params = defaultParams (EngineType::snare);
+
+    GainRamp mix, send;
+    mix.prepare (48000.0);
+    send.prepare (48000.0);
+    mix.setTarget (trackGains (0.0f, 0.0f));
+    send.setTarget ({ 0.5f, 0.5f });
+    mix.snap();
+    send.snap();
+
+    DrumTrack track;
+    track.prepare (48000.0);
+    track.trigger (EngineType::snare, params, 1.0f);
+    std::vector<float> l (512, 0.0f), r (512, 0.0f), busL (512, 0.0f), busR (512, 0.0f);
+    float* out[2] { l.data(), r.data() };
+    SendTarget target;
+    target.gain = &send;
+    target.bus[0] = busL.data();
+    target.bus[1] = busR.data();
+    track.render (out, 2, 512, &mix, nullptr, nullptr, &target, 1);
+
+    for (size_t i = 0; i < 512; i += 37)
+    {
+        CHECK (near (busL[i], l[i] * 0.5f, 1e-6));
+        CHECK (near (busR[i], r[i] * 0.5f, 1e-6));
+    }
+    CHECK (peakOf (busL) > 0.05f);
+}
+
 int main()
 {
     testStepLengths();
@@ -825,6 +1121,12 @@ int main()
     testFilterResponses();
     testFilterSmoothing();
     testFilterTypeCrossfade();
+    testNewEngines();
+    testBitcrusher();
+    testDelaySync();
+    testDelayEchoes();
+    testReverbTail();
+    testTrackSends();
 
     if (failures == 0)
         std::printf ("All core tests passed\n");

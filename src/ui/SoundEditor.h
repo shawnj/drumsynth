@@ -10,7 +10,7 @@
 #include <vector>
 
 // The selected track's synth: which engine it uses, that engine's knobs, the
-// track filter, and a picture of one hit with a cursor that follows playback.
+// track filter, bitcrusher and reverb/delay sends, and a picture of one hit with a cursor that follows playback.
 // It takes the place the sampler's waveform and loop editor had.
 class SoundEditor final : public juce::Component
 {
@@ -48,6 +48,8 @@ private:
     void resetSound();
     void paramChanged (int index);
     void filterChanged();
+    void crushChanged();
+    void sendsChanged();
     void refreshControls();
     void rebuildHit();
     void rebuildPeaks();
@@ -75,9 +77,11 @@ private:
     std::array<juce::Label, drumsynth::kMaxParams> paramLabels;
     Knob cutoffKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     Knob resonanceKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    Knob crushBitsKnob, crushRateKnob, reverbSendKnob, delaySendKnob;
     juce::ComboBox filterTypeBox;
     juce::Label engineLabel { {}, "Engine" }, filterLabel { {}, "Filter" }, cutoffLabel { {}, "Cutoff" },
-        resonanceLabel { {}, "Res" };
+        resonanceLabel { {}, "Res" }, crushBitsLabel { {}, "Bits" }, crushRateLabel { {}, "Rate" },
+        reverbSendLabel { {}, "Reverb" }, delaySendLabel { {}, "Delay" };
 
     juce::Rectangle<int> waveformArea;
 

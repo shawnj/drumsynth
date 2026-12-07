@@ -449,8 +449,106 @@ static void testEngineSettings()
     CHECK (near (out.getSample (0, 300), expected[300], 1e-5));
 }
 
+static void testSendsAndCrush()
+{
+    // One closed hat on the first of four sixteenths.
+    exporter::Pattern dry;
+    dry.tracks[0] = makeTrack (closedHat(), 0b0001u, 4);
+    const int len = 4 * sixteenth;
+    const auto hatLength = (int) hitOf (closedHat()).size();
+
+    const auto plain = exporter::renderToBuffer (dry, rate, len);
+    CHECK (silent (plain, hatLength + 10, len));
+
+    // Delay at 1/16: the echo lands one sixteenth later, where the dry mix is silent.
+    auto echoed = dry;
+    echoed.tracks[0].delaySend = 1.0f;
+    echoed.effects.delayTime = drumsynth::DelaySync::d16;
+    const auto withDelay = exporter::renderToBuffer (echoed, rate, len);
+    CHECK (silent (withDelay, hatLength + 10, sixteenth - 10));
+    CHECK (firstSound (withDelay, hatLength + 10) >= sixteenth - 2);
+    CHECK (firstSound (withDelay, hatLength + 10) <= sixteenth + 400);
+
+    // The delay follows the tempo: at 60 BPM a sixteenth is twice as long.
+    echoed.bpm = 60.0;
+    const auto slow = exporter::renderToBuffer (echoed, rate, 2 * len);
+    CHECK (silent (slow, hatLength + 10, 2 * sixteenth - 10));
+
+    // Reverb: a tail after the hat, and ring-out waits for it.
+    auto wet = dry;
+    wet.tracks[0].reverbSend = 0.8f;
+    const auto withReverb = exporter::renderToBuffer (wet, rate, len);
+    CHECK (! silent (withReverb, hatLength + 10, len));
+    const auto dryRung = exporter::renderToBuffer (dry, rate, len, true);
+    const auto wetRung = exporter::renderToBuffer (wet, rate, len, true);
+    CHECK (dryRung.getNumSamples() == len);
+    CHECK (wetRung.getNumSamples() > len + sixteenth);
+
+    // A muted track sends nothing.
+    wet.tracks[0].muted = true;
+    CHECK (silent (exporter::renderToBuffer (wet, rate, len), 0, len));
+
+    // The bitcrusher changes the sound but keeps it in time.
+    auto crushed = dry;
+    crushed.tracks[0].crushBits = 3.0f;
+    crushed.tracks[0].crushRate = 6000.0f;
+    const auto crush = exporter::renderToBuffer (crushed, rate, len);
+    bool differs = false;
+    for (int i = 0; i < hatLength && ! differs; ++i)
+        differs = std::abs (crush.getSample (0, i) - plain.getSample (0, i)) > 1.0e-3f;
+    CHECK (differs);
+    CHECK (firstSound (crush, 0) == firstSound (plain, 0));
+}
+
+static void testLongBlocksMatchShortOnes()
+{
+    // The engine renders long device blocks in chunks; the result must not
+    // depend on the block size.
+    exporter::Pattern p;
+    p.tracks[0] = makeTrack (closedHat(), 0b0101u, 4);
+    p.tracks[0].reverbSend = 0.5f;
+    p.tracks[0].delaySend = 0.5f;
+
+    auto renderWith = [&p] (int blockSize)
+    {
+        SynthEngine engine;
+        drumsynth::Sequencer sequencer;
+        engine.setSound (0, p.tracks[0].sound);
+        engine.setSends (0, 0.5f, 0.5f);
+        sequencer.setPattern (0, p.tracks[0].stepMask, 4, drumsynth::NoteValue::sixteenth);
+        for (int i = 1; i < drumsynth::kNumTracks; ++i)
+            sequencer.setMuted (i, true);
+        sequencer.setBpm (120.0);
+        engine.setBpm (120.0);
+        engine.prepare (rate);
+        sequencer.setPlaying (true);
+
+        const int total = 8 * sixteenth;
+        juce::AudioBuffer<float> out (2, total);
+        out.clear();
+        std::array<drumsynth::StepEvent, 64> events;
+        for (int done = 0; done < total; done += blockSize)
+        {
+            const int n = std::min (blockSize, total - done);
+            const int numEvents = sequencer.advance (rate, n, events.data(), (int) events.size());
+            float* chans[2] { out.getWritePointer (0, done), out.getWritePointer (1, done) };
+            engine.render (chans, 2, n, events.data(), numEvents);
+        }
+        return out;
+    };
+
+    const auto small = renderWith (256), big = renderWith (8192);
+    float worst = 0.0f;
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < small.getNumSamples(); ++i)
+            worst = std::max (worst, std::abs (small.getSample (ch, i) - big.getSample (ch, i)));
+    CHECK (worst < 1.0e-5f);
+}
+
 int main()
 {
+    testSendsAndCrush();
+    testLongBlocksMatchShortOnes();
     testHitsLandOnTheGrid();
     testExportMatchesTheSynth();
     testMixSettingsApply();

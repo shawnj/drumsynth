@@ -5,6 +5,7 @@
 #include "engine/PatternExporter.h"
 #include "engine/SynthEngine.h"
 #include "project/Project.h"
+#include "ui/EffectsPanel.h"
 #include "ui/LaneRow.h"
 #include "ui/SoundEditor.h"
 #include "ui/TransportBar.h"
@@ -94,6 +95,7 @@ private:
     TransportBar transport;
     std::array<juce::TextButton, drumsynth::kNumTracks> trackTabs;
     SoundEditor soundEditor { engine };
+    EffectsPanel effectsPanel;
     std::array<std::unique_ptr<LaneRow>, drumsynth::kNumTracks> lanes;
     int selectedTrack = 0;
 
