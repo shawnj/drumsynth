@@ -15,7 +15,7 @@
 // Export renders with its own SynthEngine and Sequencer, fed from a snapshot
 // of the live state, so it runs on a worker thread while the app keeps
 // playing, and it sounds exactly like playback: same engines and settings,
-// volume, pan, filter, mute and solo.
+// volume, pan, filter, bitcrusher, reverb and delay, mute and solo.
 namespace exporter
 {
 // One track as it is when Export is pressed.
@@ -27,6 +27,10 @@ struct Track
     drumsynth::FilterType filterType = drumsynth::FilterType::off;
     float filterCutoff = drumsynth::kDefaultCutoffHz;
     float filterResonance = drumsynth::kDefaultResonance;
+    float crushBits = drumsynth::kMaxCrushBits;
+    float crushRate = drumsynth::kMaxCrushRateHz;
+    float reverbSend = 0.0f;
+    float delaySend = 0.0f;
     drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     int numSteps = 16;
     uint32_t stepMask = 0;
@@ -43,6 +47,7 @@ struct Pattern
 {
     double bpm = 120.0;
     std::array<Track, drumsynth::kNumTracks> tracks;
+    drumsynth::SendFxSettings effects;
 
     // True if any track is soloed: then only soloed tracks are heard.
     bool anySoloed() const noexcept;

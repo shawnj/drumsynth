@@ -26,8 +26,13 @@ MainComponent::MainComponent()
         if (! shouldPlay)
             engine.stopAll();
     };
-    transport.onBpmChanged = [this] (double bpm) { sequencer.setBpm (bpm); };
+    transport.onBpmChanged = [this] (double bpm)
+    {
+        sequencer.setBpm (bpm);
+        engine.setBpm (bpm);
+    };
     sequencer.setBpm (transport.getBpm());
+    engine.setBpm (transport.getBpm());
     addAndMakeVisible (transport);
 
     // Track tabs
@@ -45,6 +50,10 @@ MainComponent::MainComponent()
     soundEditor.onPreview = [this] { previewTrack(); };
     soundEditor.onEngineChanged = [this] (int track) { soundNameChanged (track); };
     addAndMakeVisible (soundEditor);
+
+    effectsPanel.setSettings (engine.getSendFx());
+    effectsPanel.onChange = [this] (const drumsynth::SendFxSettings& fx) { engine.setSendFx (fx); };
+    addAndMakeVisible (effectsPanel);
 
     // Drum-player lanes
     for (int i = 0; i < drumsynth::kNumTracks; ++i)
@@ -349,14 +358,20 @@ void MainComponent::applyState (const ProjectState& state)
         const auto& t = state.tracks[(size_t) i];
         engine.setSound (i, t.sound);
         engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
+        engine.setCrush (i, t.crushBits, t.crushRate);
+        engine.setSends (i, t.reverbSend, t.delaySend);
         lanes[(size_t) i]->setState (t.noteValue, t.numSteps, t.stepMask, t.muted, t.volumeDb, t.pan, t.soloed);
         lanes[(size_t) i]->setTrackName (t.name);
         trackNameChanged (i, t.name);
         soundNameChanged (i);
     }
 
+    engine.setSendFx (state.effects);
+    effectsPanel.setSettings (state.effects);
+
     transport.setBpm (state.bpm);
     sequencer.setBpm (state.bpm);
+    engine.setBpm (state.bpm);
     selectTrack (0);
     soundEditor.soundChanged();
 }
@@ -416,9 +431,14 @@ ProjectState MainComponent::captureProject() const
         t.filterType = engine.getFilterType (i);
         t.filterCutoff = engine.getFilterCutoff (i);
         t.filterResonance = engine.getFilterResonance (i);
+        t.crushBits = engine.getCrushBits (i);
+        t.crushRate = engine.getCrushRate (i);
+        t.reverbSend = engine.getReverbSend (i);
+        t.delaySend = engine.getDelaySend (i);
         t.name = lane.getTrackName();
     }
 
+    state.effects = engine.getSendFx();
     return state;
 }
 
@@ -542,6 +562,8 @@ void MainComponent::resized()
     constexpr int laneHeight = 62, laneGap = 8;
     auto lanesArea = area.removeFromBottom (drumsynth::kNumTracks * (laneHeight + laneGap));
     area.removeFromBottom (6);
+    effectsPanel.setBounds (area.removeFromBottom (EffectsPanel::preferredHeight));
+    area.removeFromBottom (6);
     soundEditor.setBounds (area);
 
     for (auto& lane : lanes)
@@ -641,6 +663,10 @@ exporter::Pattern MainComponent::capturePattern() const
         t.filterType = engine.getFilterType (i);
         t.filterCutoff = engine.getFilterCutoff (i);
         t.filterResonance = engine.getFilterResonance (i);
+        t.crushBits = engine.getCrushBits (i);
+        t.crushRate = engine.getCrushRate (i);
+        t.reverbSend = engine.getReverbSend (i);
+        t.delaySend = engine.getDelaySend (i);
         t.noteValue = lane.getNoteValue();
         t.numSteps = lane.getNumSteps();
         t.stepMask = lane.getStepMask();
@@ -649,6 +675,7 @@ exporter::Pattern MainComponent::capturePattern() const
         t.name = project::displayTrackName (i, lane.getTrackName());
     }
 
+    p.effects = engine.getSendFx();
     return p;
 }
 

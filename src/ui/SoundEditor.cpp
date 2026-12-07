@@ -4,6 +4,9 @@ namespace
 {
 const juce::Colour waveColour { 0xff5ac8fa };
 const juce::Colour engineColour { 0xffffa64d };
+const juce::Colour crushColour { 0xffff6b81 };
+const juce::Colour reverbColour { 0xff7ad67a }; // as in EffectsPanel
+const juce::Colour delayColour { 0xffc58cff };
 
 juce::String formatHz (double hz)
 {
@@ -28,6 +31,7 @@ juce::String formatValue (const drumsynth::ParamSpec& spec, double value)
         }
         case U::percent: return juce::String (juce::roundToInt (value * 100.0)) + "%";
         case U::count: return juce::String (juce::roundToInt (value));
+        case U::ratio: return "x" + juce::String (value, 2);
     }
     return juce::String (value, 2);
 }
@@ -107,6 +111,41 @@ SoundEditor::SoundEditor (SynthEngine& e) : engine (e)
     setUpKnob (resonanceKnob, waveColour);
     resonanceKnob.onValueChange = [this] { filterChanged(); updateKnobCaptions(); };
 
+    crushBitsKnob.setRange (drumsynth::kMinCrushBits, drumsynth::kMaxCrushBits, 0.1);
+    crushBitsKnob.textFromValueFunction = [] (double bits)
+    {
+        return bits >= drumsynth::kMaxCrushBits ? juce::String ("Off") : juce::String (bits, 1) + " bit";
+    };
+    crushBitsKnob.setDoubleClickReturnValue (true, drumsynth::kMaxCrushBits);
+    crushBitsKnob.setTooltip ("Bitcrusher bit depth: lower is grittier (double-click for off)");
+    setUpKnob (crushBitsKnob, crushColour);
+    crushBitsKnob.onValueChange = [this] { crushChanged(); updateKnobCaptions(); };
+
+    drumsynth::ParamSpec rateSpec;
+    rateSpec.min = drumsynth::kMinCrushRateHz;
+    rateSpec.max = drumsynth::kMaxCrushRateHz;
+    rateSpec.logScale = true;
+    crushRateKnob.setNormalisableRange (rangeFor (rateSpec));
+    crushRateKnob.textFromValueFunction = [] (double hz)
+    {
+        return hz >= drumsynth::kMaxCrushRateHz * 0.999 ? juce::String ("Off") : formatHz (hz);
+    };
+    crushRateKnob.setDoubleClickReturnValue (true, drumsynth::kMaxCrushRateHz);
+    crushRateKnob.setTooltip ("Bitcrusher sample rate: lower is more aliased and lo-fi (double-click for off)");
+    setUpKnob (crushRateKnob, crushColour);
+    crushRateKnob.onValueChange = [this] { crushChanged(); updateKnobCaptions(); };
+
+    for (auto [knob, colour, tip] : { std::tuple { &reverbSendKnob, reverbColour, "How much of this track goes to the shared reverb" },
+                                      std::tuple { &delaySendKnob, delayColour, "How much of this track goes to the shared delay" } })
+    {
+        knob->setRange (0.0, 1.0, 0.01);
+        knob->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+        knob->setDoubleClickReturnValue (true, 0.0);
+        knob->setTooltip (juce::String (tip) + " (double-click for none)");
+        setUpKnob (*knob, colour);
+        knob->onValueChange = [this] { sendsChanged(); updateKnobCaptions(); };
+    }
+
     filterTypeBox.addItem ("Off", 1 + (int) drumsynth::FilterType::off);
     filterTypeBox.addItem ("Low-pass", 1 + (int) drumsynth::FilterType::lowPass);
     filterTypeBox.addItem ("High-pass", 1 + (int) drumsynth::FilterType::highPass);
@@ -128,7 +167,8 @@ SoundEditor::SoundEditor (SynthEngine& e) : engine (e)
 
     for (auto& label : paramLabels)
         styleCaption (label);
-    for (auto* label : { &engineLabel, &filterLabel, &cutoffLabel, &resonanceLabel })
+    for (auto* label : { &engineLabel, &filterLabel, &cutoffLabel, &resonanceLabel, &crushBitsLabel, &crushRateLabel,
+                         &reverbSendLabel, &delaySendLabel })
         styleCaption (*label);
 
     soundChanged();
@@ -181,6 +221,11 @@ void SoundEditor::refreshControls()
     cutoffKnob.setAlpha (filterOn ? 1.0f : 0.4f);
     resonanceKnob.setAlpha (filterOn ? 1.0f : 0.4f);
 
+    crushBitsKnob.setValue (engine.getCrushBits (trackIndex), juce::dontSendNotification);
+    crushRateKnob.setValue (engine.getCrushRate (trackIndex), juce::dontSendNotification);
+    reverbSendKnob.setValue (engine.getReverbSend (trackIndex), juce::dontSendNotification);
+    delaySendKnob.setValue (engine.getDelaySend (trackIndex), juce::dontSendNotification);
+
     updateKnobCaptions();
 }
 
@@ -216,6 +261,16 @@ void SoundEditor::filterChanged()
     refreshControls();
 }
 
+void SoundEditor::crushChanged()
+{
+    engine.setCrush (trackIndex, (float) crushBitsKnob.getValue(), (float) crushRateKnob.getValue());
+}
+
+void SoundEditor::sendsChanged()
+{
+    engine.setSends (trackIndex, (float) reverbSendKnob.getValue(), (float) delaySendKnob.getValue());
+}
+
 void SoundEditor::updateKnobCaptions (const juce::Component* leaving)
 {
     auto caption = [leaving] (juce::Slider& knob, juce::Label& label, const juce::String& name)
@@ -231,6 +286,10 @@ void SoundEditor::updateKnobCaptions (const juce::Component* leaving)
         caption (paramKnobs[(size_t) i], paramLabels[(size_t) i], spec.params[(size_t) i].name);
     caption (cutoffKnob, cutoffLabel, "Cutoff");
     caption (resonanceKnob, resonanceLabel, "Res");
+    caption (crushBitsKnob, crushBitsLabel, "Bits");
+    caption (crushRateKnob, crushRateLabel, "Rate");
+    caption (reverbSendKnob, reverbSendLabel, "Reverb");
+    caption (delaySendKnob, delaySendLabel, "Delay");
 }
 
 void SoundEditor::mouseEnter (const juce::MouseEvent&) { updateKnobCaptions(); }
@@ -330,12 +389,22 @@ void SoundEditor::resized()
         filterTypeBox.setBounds (column.withSizeKeepingCentre (106, 24));
     }
     controls.removeFromLeft (6);
-    for (auto [knob, label] : { std::pair { &cutoffKnob, &cutoffLabel }, std::pair { &resonanceKnob, &resonanceLabel } })
+    auto smallKnob = [&controls] (Knob& knob, juce::Label& label)
     {
         auto column = controls.removeFromLeft (50);
-        label->setBounds (column.removeFromBottom (11));
-        knob->setBounds (column.withSizeKeepingCentre (44, column.getHeight()));
-    }
+        label.setBounds (column.removeFromBottom (11));
+        knob.setBounds (column.withSizeKeepingCentre (44, column.getHeight()));
+    };
+    smallKnob (cutoffKnob, cutoffLabel);
+    smallKnob (resonanceKnob, resonanceLabel);
+
+    // Bitcrusher, then the sends to the shared reverb and delay.
+    controls.removeFromLeft (16);
+    smallKnob (crushBitsKnob, crushBitsLabel);
+    smallKnob (crushRateKnob, crushRateLabel);
+    controls.removeFromLeft (16);
+    smallKnob (reverbSendKnob, reverbSendLabel);
+    smallKnob (delaySendKnob, delaySendLabel);
     area.removeFromTop (8);
 
     waveformArea = area;

@@ -6,7 +6,7 @@
 namespace drumsynth
 {
 
-// Per-track filter. Plain C++ so it can be unit tested.
+// Per-track filter and bitcrusher. Plain C++ so they can be unit tested.
 
 // --- Filter -----------------------------------------------------------------
 
@@ -204,6 +204,82 @@ private:
     double k = 1.41421356, a1 = 1.0, a2 = 0.0, a3 = 0.0;
 
     ChannelState state[2];
+};
+
+// --- Bitcrusher -------------------------------------------------------------
+
+// Bits: 16 is off (no audible quantising). Rate: the rate the sound is
+// resampled at; the top of the range is off.
+constexpr float kMinCrushBits = 2.0f;
+constexpr float kMaxCrushBits = 16.0f;
+constexpr float kMinCrushRateHz = 500.0f;
+constexpr float kMaxCrushRateHz = 48000.0f;
+
+inline float clampCrushBits (float bits) noexcept
+{
+    return std::isfinite (bits) ? std::clamp (bits, kMinCrushBits, kMaxCrushBits) : kMaxCrushBits;
+}
+
+inline float clampCrushRate (float hz) noexcept
+{
+    return std::isfinite (hz) ? std::clamp (hz, kMinCrushRateHz, kMaxCrushRateHz) : kMaxCrushRateHz;
+}
+
+inline bool crushBitsOn (float bits) noexcept { return clampCrushBits (bits) < kMaxCrushBits; }
+inline bool crushRateOn (float hz) noexcept { return clampCrushRate (hz) < kMaxCrushRateHz; }
+
+// Lowers the bit depth (bits can be fractional, so the knob moves smoothly)
+// and the sample rate (sample and hold, so it sounds the same at any device
+// rate). Mono; audio thread only.
+class Bitcrusher
+{
+public:
+    void prepare (double newSampleRate) noexcept
+    {
+        sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
+        reset();
+    }
+
+    void setParameters (float bits, float rateHz) noexcept
+    {
+        bitsOn = crushBitsOn (bits);
+        levels = std::pow (2.0, static_cast<double> (clampCrushBits (bits)) - 1.0);
+        rateOn = crushRateOn (rateHz) && clampCrushRate (rateHz) < sampleRate;
+        increment = static_cast<double> (clampCrushRate (rateHz)) / sampleRate;
+    }
+
+    void reset() noexcept
+    {
+        phase = 1.0; // take the very next sample
+        held = 0.0f;
+    }
+
+    bool isOn() const noexcept { return bitsOn || rateOn; }
+
+    float process (float x) noexcept
+    {
+        if (rateOn)
+        {
+            phase += increment;
+            if (phase >= 1.0)
+            {
+                phase -= std::floor (phase);
+                held = x;
+            }
+            x = held;
+        }
+
+        if (bitsOn)
+            x = static_cast<float> (std::round (static_cast<double> (x) * levels) / levels);
+
+        return x;
+    }
+
+private:
+    double sampleRate = 44100.0;
+    double levels = 32768.0, increment = 1.0, phase = 1.0;
+    float held = 0.0f;
+    bool bitsOn = false, rateOn = false;
 };
 
 } // namespace drumsynth

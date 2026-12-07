@@ -112,11 +112,28 @@ juce::String save (const ProjectState& state, const juce::File& file)
         o->setProperty ("filterType", filterTypeName (t.filterType));
         o->setProperty ("filterCutoffHz", t.filterCutoff);
         o->setProperty ("filterResonance", t.filterResonance);
+        o->setProperty ("crushBits", t.crushBits);
+        o->setProperty ("crushRateHz", t.crushRate);
+        o->setProperty ("reverbSend", t.reverbSend);
+        o->setProperty ("delaySend", t.delaySend);
         if (const auto name = cleanTrackName (t.name); name.isNotEmpty())
             o->setProperty ("name", name);
         tracks.add (juce::var (o));
     }
     root->setProperty ("tracks", tracks);
+
+    const auto fx = drumsynth::clampSendFx (state.effects);
+    auto* reverb = new juce::DynamicObject();
+    reverb->setProperty ("size", fx.reverbSize);
+    reverb->setProperty ("tone", fx.reverbTone);
+    reverb->setProperty ("level", fx.reverbLevel);
+    auto* delay = new juce::DynamicObject();
+    delay->setProperty ("time", drumsynth::delaySyncSpec (fx.delayTime).id);
+    delay->setProperty ("feedback", fx.delayFeedback);
+    delay->setProperty ("tone", fx.delayTone);
+    delay->setProperty ("level", fx.delayLevel);
+    root->setProperty ("reverb", juce::var (reverb));
+    root->setProperty ("delay", juce::var (delay));
 
     // Write to a temp file first so a failed save never leaves a half-written project.
     juce::TemporaryFile temp (file);
@@ -162,9 +179,26 @@ juce::String load (const juce::File& file, ProjectState& state)
             t.filterType = filterTypeFromName (v.getProperty ("filterType", "off").toString());
             t.filterCutoff = drumsynth::clampCutoff ((float) v.getProperty ("filterCutoffHz", drumsynth::kDefaultCutoffHz));
             t.filterResonance = drumsynth::clampResonance ((float) v.getProperty ("filterResonance", drumsynth::kDefaultResonance));
+            t.crushBits = drumsynth::clampCrushBits ((float) v.getProperty ("crushBits", drumsynth::kMaxCrushBits));
+            t.crushRate = drumsynth::clampCrushRate ((float) v.getProperty ("crushRateHz", drumsynth::kMaxCrushRateHz));
+            t.reverbSend = drumsynth::clampSend ((float) v.getProperty ("reverbSend", 0.0f));
+            t.delaySend = drumsynth::clampSend ((float) v.getProperty ("delaySend", 0.0f));
             t.name = cleanTrackName (v.getProperty ("name", {}).toString());
         }
     }
+
+    // The shared effects; anything missing keeps its default.
+    auto& fx = loaded.effects;
+    const auto reverb = root.getProperty ("reverb", {});
+    const auto delay = root.getProperty ("delay", {});
+    fx.reverbSize = (float) reverb.getProperty ("size", fx.reverbSize);
+    fx.reverbTone = (float) reverb.getProperty ("tone", fx.reverbTone);
+    fx.reverbLevel = (float) reverb.getProperty ("level", fx.reverbLevel);
+    fx.delayTime = drumsynth::delaySyncFromId (delay.getProperty ("time", {}).toString().toRawUTF8(), fx.delayTime);
+    fx.delayFeedback = (float) delay.getProperty ("feedback", fx.delayFeedback);
+    fx.delayTone = (float) delay.getProperty ("tone", fx.delayTone);
+    fx.delayLevel = (float) delay.getProperty ("level", fx.delayLevel);
+    fx = drumsynth::clampSendFx (fx);
 
     state = loaded;
     return {};

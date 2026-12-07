@@ -16,13 +16,6 @@ std::unique_ptr<juce::AudioFormat> makeFormat (Format format)
     return std::make_unique<juce::WavAudioFormat>();
 }
 
-bool anySounding (const SynthEngine& engine)
-{
-    for (int i = 0; i < drumsynth::kNumTracks; ++i)
-        if (engine.getFramesPlayed (i) >= 0)
-            return true;
-    return false;
-}
 } // namespace
 
 bool Track::sounds() const noexcept
@@ -102,12 +95,16 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
         engine.setVolumeDb (i, t.volumeDb);
         engine.setPan (i, t.pan);
         engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
+        engine.setCrush (i, t.crushBits, t.crushRate);
+        engine.setSends (i, t.reverbSend, t.delaySend);
 
         sequencer.setPattern (i, t.stepMask, t.numSteps, t.noteValue);
         sequencer.setMuted (i, ! pattern.audible (i) || (onlyTrack >= 0 && onlyTrack != i));
     }
 
     sequencer.setBpm (pattern.bpm);
+    engine.setBpm (pattern.bpm);
+    engine.setSendFx (pattern.effects);
     engine.prepare (sampleRate);
     sequencer.setPlaying (true);
 
@@ -143,12 +140,12 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
 
     if (ringOut)
     {
-        // No new steps; the last hits ring until they die away, up to the
-        // ring-out limit.
+        // No new steps; the last hits and the reverb and delay tails ring
+        // until they die away, up to the ring-out limit.
         sequencer.setPlaying (false);
 
         const auto end = lengthFrames + maxRing;
-        while (done < end && anySounding (engine))
+        while (done < end && engine.isSounding())
             if (! renderBlock ((int) std::min<int64_t> (blockSize, end - done), false))
                 return false;
     }
