@@ -1,0 +1,69 @@
+#pragma once
+
+#include "MidiMap.h"
+#include "Mixer.h"
+#include "Timing.h"
+#include "TimeStretch.h"
+#include "TrackFx.h"
+#include "Voice.h"
+
+#include <juce_core/juce_core.h>
+
+#include <array>
+
+// Everything a project saves. Plain data, so saving and loading can be tested
+// without any UI.
+struct TrackState
+{
+    juce::File sample;                 // absolute path; invalid File = empty track
+    sampler::Region region;            // in source frames; region.loop = loop mode
+    sampler::NoteValue noteValue = sampler::NoteValue::sixteenth;
+    int numSteps = 16;
+    uint32_t stepMask = 0;
+    bool muted = false;
+    float volumeDb = sampler::kDefaultVolumeDb; // missing in older projects: 0 dB
+    float pan = 0.0f;                           // missing in older projects: centre
+    // Missing in older projects: no pitch change, filter off.
+    float pitchSemitones = 0.0f;
+    float pitchCents = 0.0f;
+    sampler::FilterType filterType = sampler::FilterType::off;
+    float filterCutoff = sampler::kDefaultCutoffHz;
+    float filterResonance = sampler::kDefaultResonance;
+    // Stretch to BPM; missing in older projects: off.
+    bool stretchOn = false;
+    double stretchBeats = 4.0;
+    juce::String name;                          // empty = default "Track N"
+    bool soloed = false;                        // missing in older projects: off
+};
+
+struct ProjectState
+{
+    double bpm = 120.0;
+    std::array<TrackState, sampler::kNumTracks> tracks;
+};
+
+// A project is a folder named "<name>.sampler" holding project.json and a
+// samples/ folder with a copy of every sample it uses, so it can be moved or
+// backed up as one unit.
+namespace project
+{
+constexpr const char* extension = ".sampler";
+constexpr int formatVersion = 1;
+
+// Saves state into folder (created if needed). Samples outside the folder are
+// copied into folder/samples. Returns an error message, or empty on success.
+juce::String save (const ProjectState& state, const juce::File& folder);
+
+// Loads folder/project.json. Sample paths come back absolute. Returns an
+// error message, or empty on success.
+juce::String load (const juce::File& folder, ProjectState& state);
+
+// Makes sure a chosen path ends in ".sampler".
+juce::File withExtension (const juce::File& chosen);
+
+// Track names: one line, trimmed, at most maxTrackNameLength characters.
+// An empty name shows as the default "Track N".
+constexpr int maxTrackNameLength = 32;
+juce::String cleanTrackName (const juce::String& name);
+juce::String displayTrackName (int track, const juce::String& name);
+} // namespace project

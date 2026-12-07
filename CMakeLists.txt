@@ -1,0 +1,161 @@
+cmake_minimum_required(VERSION 3.25)
+
+# Apple silicon, macOS 13+. Must be set before project().
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")
+
+project(Sampler VERSION 0.5.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(SAMPLER_BUILD_APP "Build the JUCE application" ON)
+option(SAMPLER_BUILD_TESTS "Build the engine unit tests" ON)
+
+# ---------------------------------------------------------------------------
+# Engine core: plain C++ with no JUCE dependency, so it is easy to unit test.
+# ---------------------------------------------------------------------------
+include(FetchContent)
+
+# Signalsmith Stretch (MIT): time-stretching for "Stretch to BPM". Header-only,
+# with Signalsmith Linear (MIT, the version Stretch 1.4.0 pins), which uses
+# Accelerate on macOS. SYSTEM keeps their warnings out of our build.
+FetchContent_Declare(signalsmith-linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG 0.6.4
+    GIT_SHALLOW TRUE
+    SYSTEM)
+FetchContent_Declare(signalsmith-stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG 1.4.0
+    GIT_SHALLOW TRUE
+    SYSTEM)
+FetchContent_MakeAvailable(signalsmith-linear signalsmith-stretch)
+
+add_library(sampler_core INTERFACE)
+target_include_directories(sampler_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(sampler_core INTERFACE signalsmith-stretch)
+
+if(SAMPLER_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(NOT SAMPLER_BUILD_APP)
+    return()
+endif()
+
+# ---------------------------------------------------------------------------
+# JUCE (AGPLv3). Pinned to a release tag; use -DJUCE_SOURCE_DIR=<path> to point
+# at a local checkout instead of downloading.
+# ---------------------------------------------------------------------------
+set(JUCE_SOURCE_DIR "" CACHE PATH "Optional local JUCE checkout")
+if(JUCE_SOURCE_DIR)
+    add_subdirectory(${JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/juce EXCLUDE_FROM_ALL)
+else()
+    FetchContent_Declare(juce
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 9.0.6
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(juce)
+endif()
+
+juce_add_gui_app(Sampler
+    PRODUCT_NAME "Sampler"
+    COMPANY_NAME "Sampler"
+    BUNDLE_ID "io.github.shawnj.sampler"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/icon-1024.png"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Sampler records audio from your input device into a track."
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE)
+
+target_sources(Sampler PRIVATE
+    src/Main.cpp
+    src/MainComponent.cpp
+    src/AppSettings.cpp
+    src/engine/SamplerEngine.cpp
+    src/engine/Recorder.cpp
+    src/engine/PatternExporter.cpp
+    src/project/Project.cpp
+    src/ui/ExportComponent.cpp
+    src/ui/SettingsComponent.cpp
+    src/ui/TransportBar.cpp
+    src/ui/LoopEditor.cpp
+    src/ui/LaneRow.cpp)
+
+target_include_directories(Sampler PRIVATE src)
+
+target_compile_definitions(Sampler PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Sampler,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Sampler,JUCE_VERSION>")
+
+target_link_libraries(Sampler
+    PRIVATE
+        sampler_core
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+        juce::juce_audio_devices
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Recorder test: needs JUCE, so it lives here rather than in tests/.
+# ---------------------------------------------------------------------------
+if(SAMPLER_BUILD_TESTS)
+    juce_add_console_app(sampler_recorder_tests PRODUCT_NAME "sampler_recorder_tests")
+    target_sources(sampler_recorder_tests PRIVATE
+        tests/recorder_tests.cpp
+        src/engine/Recorder.cpp)
+    target_include_directories(sampler_recorder_tests PRIVATE src)
+    target_compile_definitions(sampler_recorder_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(sampler_recorder_tests
+        PRIVATE
+            juce::juce_audio_formats
+            juce::juce_events
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME recorder_tests COMMAND sampler_recorder_tests)
+endif()
+
+if(SAMPLER_BUILD_TESTS)
+    juce_add_console_app(sampler_project_tests PRODUCT_NAME "sampler_project_tests")
+    target_sources(sampler_project_tests PRIVATE
+        tests/project_tests.cpp
+        src/project/Project.cpp)
+    target_include_directories(sampler_project_tests PRIVATE src)
+    target_compile_definitions(sampler_project_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(sampler_project_tests
+        PRIVATE
+            sampler_core
+            juce::juce_core
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME project_tests COMMAND sampler_project_tests)
+endif()
+
+if(SAMPLER_BUILD_TESTS)
+    juce_add_console_app(sampler_export_tests PRODUCT_NAME "sampler_export_tests")
+    target_sources(sampler_export_tests PRIVATE
+        tests/export_tests.cpp
+        src/engine/PatternExporter.cpp
+        src/engine/SamplerEngine.cpp)
+    target_include_directories(sampler_export_tests PRIVATE src src/engine)
+    target_compile_definitions(sampler_export_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(sampler_export_tests
+        PRIVATE
+            sampler_core
+            juce::juce_audio_formats
+            juce::juce_events
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME export_tests COMMAND sampler_export_tests)
+endif()
