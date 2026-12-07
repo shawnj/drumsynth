@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace sampler
+namespace drumsynth
 {
 
 // Pattern length in bars (1 or 2) for a lane. Plain C++ so it can be unit tested.
@@ -68,4 +68,4 @@ constexpr LanePattern setLaneBars (int numSteps, uint32_t stepMask, NoteValue nv
     return { target, stepMask & lowBits (target) };
 }
 
-} // namespace sampler
+} // namespace drumsynth

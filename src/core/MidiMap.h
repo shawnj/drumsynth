@@ -3,7 +3,7 @@
 #include <array>
 #include <cstddef>
 
-namespace sampler
+namespace drumsynth
 {
 
 constexpr int kNumTracks = 6;
@@ -29,4 +29,4 @@ struct MidiMap
     }
 };
 
-} // namespace sampler
+} // namespace drumsynth

@@ -16,10 +16,10 @@ std::unique_ptr<juce::AudioFormat> makeFormat (Format format)
     return std::make_unique<juce::WavAudioFormat>();
 }
 
-bool anySounding (const SamplerEngine& engine)
+bool anySounding (const SynthEngine& engine)
 {
-    for (int i = 0; i < sampler::kNumTracks; ++i)
-        if (engine.getPlayPosition (i) >= 0.0)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
+        if (engine.getFramesPlayed (i) >= 0)
             return true;
     return false;
 }
@@ -27,9 +27,9 @@ bool anySounding (const SamplerEngine& engine)
 
 bool Track::sounds() const noexcept
 {
-    const auto steps = (unsigned) sampler::clampSteps (numSteps);
+    const auto steps = (unsigned) drumsynth::clampSteps (numSteps);
     const uint32_t laneBits = steps >= 32 ? 0xffffffffu : ((1u << steps) - 1u);
-    return sample != nullptr && ! muted && (stepMask & laneBits) != 0;
+    return ! muted && (stepMask & laneBits) != 0;
 }
 
 bool Pattern::anySoloed() const noexcept
@@ -43,7 +43,7 @@ bool Pattern::anySoloed() const noexcept
 bool Pattern::audible (int track) const noexcept
 {
     const auto& t = tracks[(size_t) track];
-    return sampler::isTrackAudible (t.muted, t.soloed, anySoloed());
+    return drumsynth::isTrackAudible (t.muted, t.soloed, anySoloed());
 }
 
 bool Pattern::sounds (int track) const noexcept
@@ -51,12 +51,12 @@ bool Pattern::sounds (int track) const noexcept
     return tracks[(size_t) track].sounds() && audible (track);
 }
 
-sampler::CycleLength Pattern::cycle() const noexcept
+drumsynth::CycleLength Pattern::cycle() const noexcept
 {
-    std::array<sampler::LaneLength, sampler::kNumTracks> lanes;
+    std::array<drumsynth::LaneLength, drumsynth::kNumTracks> lanes;
     for (size_t i = 0; i < lanes.size(); ++i)
         lanes[i] = { tracks[i].numSteps, tracks[i].noteValue, sounds ((int) i) };
-    return sampler::patternCycle (lanes);
+    return drumsynth::patternCycle (lanes);
 }
 
 const char* extension (Format format) noexcept
@@ -71,13 +71,13 @@ juce::Array<int> bitDepthsFor (Format)
 
 int64_t lengthInSixteenths (const Pattern& pattern, const Options& options) noexcept
 {
-    return options.bars > 0 ? sampler::clampExportBars (options.bars) * sampler::kSixteenthsPerBar
+    return options.bars > 0 ? drumsynth::clampExportBars (options.bars) * drumsynth::kSixteenthsPerBar
                             : pattern.cycle().sixteenths;
 }
 
 int64_t lengthInFrames (const Pattern& pattern, const Options& options) noexcept
 {
-    return sampler::sixteenthsToFrames (lengthInSixteenths (pattern, options), pattern.bpm, options.sampleRate);
+    return drumsynth::sixteenthsToFrames (lengthInSixteenths (pattern, options), pattern.bpm, options.sampleRate);
 }
 
 bool Result::clipped (const Options& options) const noexcept
@@ -92,39 +92,27 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
     if (sampleRate <= 0.0 || lengthFrames <= 0)
         return false;
 
-    SamplerEngine engine (false); // stretches below, on this thread
-    sampler::Sequencer sequencer;
+    SynthEngine engine;
+    drumsynth::Sequencer sequencer;
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         const auto& t = pattern.tracks[(size_t) i];
-        if (t.sample != nullptr)
-        {
-            engine.setSample (i, t.sample);
-            engine.setRegion (i, t.region);
-            engine.setLooping (i, t.region.loop);
-        }
+        engine.setSound (i, t.sound);
         engine.setVolumeDb (i, t.volumeDb);
         engine.setPan (i, t.pan);
-        engine.setPitch (i, t.pitchSemitones, t.pitchCents);
         engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
-        if (t.sample != nullptr)
-            engine.setStretch (i, t.stretchOn, t.stretchBeats);
 
         sequencer.setPattern (i, t.stepMask, t.numSteps, t.noteValue);
         sequencer.setMuted (i, ! pattern.audible (i) || (onlyTrack >= 0 && onlyTrack != i));
     }
 
     sequencer.setBpm (pattern.bpm);
-    engine.setTempo (pattern.bpm);
-    for (int i = 0; i < sampler::kNumTracks; ++i)
-        if (pattern.tracks[(size_t) i].stretchOn && (onlyTrack < 0 || onlyTrack == i))
-            engine.updateStretch (i);
     engine.prepare (sampleRate);
     sequencer.setPlaying (true);
 
     juce::AudioBuffer<float> block (2, blockSize);
-    std::array<sampler::StepEvent, maxEvents> events;
+    std::array<drumsynth::StepEvent, maxEvents> events;
 
     const auto maxRing = ringOut ? (int64_t) (kMaxRingOutSeconds * sampleRate) : 0;
     const auto totalForProgress = (double) (lengthFrames + maxRing);
@@ -155,11 +143,9 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
 
     if (ringOut)
     {
-        // No new steps; loops stop (with their usual short fade) and one-shots
-        // play to their end, up to the ring-out limit.
+        // No new steps; the last hits ring until they die away, up to the
+        // ring-out limit.
         sequencer.setPlaying (false);
-        for (int i = 0; i < sampler::kNumTracks; ++i)
-            engine.release (i);
 
         const auto end = lengthFrames + maxRing;
         while (done < end && anySounding (engine))
@@ -219,7 +205,7 @@ juce::String exportPattern (const Pattern& pattern, const Options& options, cons
     struct Job { int track; juce::File file; };
     std::vector<Job> jobs { { -1, mixFile } };
     if (options.stems)
-        for (int i = 0; i < sampler::kNumTracks; ++i)
+        for (int i = 0; i < drumsynth::kNumTracks; ++i)
             if (pattern.sounds (i))
                 jobs.push_back ({ i, stemFile (mixFile, i, pattern.tracks[(size_t) i].name) });
 

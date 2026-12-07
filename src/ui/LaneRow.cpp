@@ -34,18 +34,18 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     };
     addAndMakeVisible (nameLabel);
 
-    sampleLabel.setInterceptsMouseClicks (false, false);
-    sampleLabel.setMinimumHorizontalScale (0.6f);
-    sampleLabel.setFont (juce::FontOptions (11.0f));
-    sampleLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.55f));
-    addAndMakeVisible (sampleLabel);
+    soundLabel.setInterceptsMouseClicks (false, false);
+    soundLabel.setMinimumHorizontalScale (0.6f);
+    soundLabel.setFont (juce::FontOptions (11.0f));
+    soundLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.55f));
+    addAndMakeVisible (soundLabel);
     addAndMakeVisible (grid);
 
-    noteValueBox.addItem ("4ths", (int) sampler::NoteValue::quarter);
-    noteValueBox.addItem ("8ths", (int) sampler::NoteValue::eighth);
-    noteValueBox.addItem ("16ths", (int) sampler::NoteValue::sixteenth);
+    noteValueBox.addItem ("4ths", (int) drumsynth::NoteValue::quarter);
+    noteValueBox.addItem ("8ths", (int) drumsynth::NoteValue::eighth);
+    noteValueBox.addItem ("16ths", (int) drumsynth::NoteValue::sixteenth);
     noteValueBox.setTooltip ("Note value of one step in this lane");
-    noteValueBox.onChange = [this] { setNoteValue ((sampler::NoteValue) noteValueBox.getSelectedId()); };
+    noteValueBox.onChange = [this] { setNoteValue ((drumsynth::NoteValue) noteValueBox.getSelectedId()); };
     addAndMakeVisible (noteValueBox);
 
     barsBox.addItem ("1 bar", 1);
@@ -54,12 +54,12 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     barsBox.setTooltip ("Pattern length: 1 or 2 bars. Shows Custom when the step count is set by hand.");
     barsBox.onChange = [this]
     {
-        if (const int bars = barsBox.getSelectedId(); bars != sampler::kCustomBars)
+        if (const int bars = barsBox.getSelectedId(); bars != drumsynth::kCustomBars)
             setBars (bars);
     };
     addAndMakeVisible (barsBox);
 
-    stepsSlider.setRange (sampler::kMinSteps, sampler::kMaxSteps, 1.0);
+    stepsSlider.setRange (drumsynth::kMinSteps, drumsynth::kMaxSteps, 1.0);
     stepsSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 36, 22);
     stepsSlider.setTooltip ("Number of steps in this lane");
     stepsSlider.onValueChange = [this] { setNumSteps ((int) stepsSlider.getValue()); };
@@ -87,13 +87,13 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     addAndMakeVisible (soloButton);
 
     // Volume: -inf .. +6 dB, skewed so 0 dB sits about three quarters round.
-    volumeKnob.setRange (sampler::kMinVolumeDb, sampler::kMaxVolumeDb, 0.1);
+    volumeKnob.setRange (drumsynth::kMinVolumeDb, drumsynth::kMaxVolumeDb, 0.1);
     volumeKnob.setSkewFactorFromMidPoint (-12.0);
-    volumeKnob.setDoubleClickReturnValue (true, sampler::kDefaultVolumeDb);
-    volumeKnob.setValue (sampler::kDefaultVolumeDb, juce::dontSendNotification);
+    volumeKnob.setDoubleClickReturnValue (true, drumsynth::kDefaultVolumeDb);
+    volumeKnob.setValue (drumsynth::kDefaultVolumeDb, juce::dontSendNotification);
     volumeKnob.textFromValueFunction = [] (double db)
     {
-        return db <= sampler::kMinVolumeDb ? juce::String ("-inf dB")
+        return db <= drumsynth::kMinVolumeDb ? juce::String ("-inf dB")
                                             : (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB";
     };
     volumeKnob.setTooltip ("Track volume (double-click for 0 dB)");
@@ -135,20 +135,20 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
 
     // Default: one bar of 16ths.
     noteValueBox.setSelectedId ((int) noteValue, juce::dontSendNotification);
-    setNumSteps (sampler::stepsPerBar (noteValue));
+    setNumSteps (drumsynth::stepsPerBar (noteValue));
 }
 
-void LaneRow::setState (sampler::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
+void LaneRow::setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
                         float volumeDb, float pan, bool soloed)
 {
-    volumeKnob.setValue (sampler::clampVolumeDb (volumeDb), juce::dontSendNotification);
-    panKnob.setValue (sampler::clampPan (pan), juce::dontSendNotification);
+    volumeKnob.setValue (drumsynth::clampVolumeDb (volumeDb), juce::dontSendNotification);
+    panKnob.setValue (drumsynth::clampPan (pan), juce::dontSendNotification);
     mixChanged();
 
     noteValue = nv;
     noteValueBox.setSelectedId ((int) nv, juce::dontSendNotification);
 
-    numSteps = sampler::clampSteps (numSteps);
+    numSteps = drumsynth::clampSteps (numSteps);
     steps.assign ((size_t) numSteps, false);
     for (int i = 0; i < numSteps; ++i)
         steps[(size_t) i] = (stepMask & (1u << (unsigned) i)) != 0;
@@ -165,16 +165,16 @@ void LaneRow::setState (sampler::NoteValue nv, int numSteps, uint32_t stepMask, 
     patternChanged();
 }
 
-void LaneRow::setNoteValue (sampler::NoteValue nv)
+void LaneRow::setNoteValue (drumsynth::NoteValue nv)
 {
     if (nv == noteValue)
         return;
 
     // Keep the lane's length in bars: 2 bars of 16ths become 2 bars of 8ths.
     // A custom length goes back to one bar.
-    const int bars = juce::jmax (1, sampler::barsForSteps (getNumSteps(), noteValue));
+    const int bars = juce::jmax (1, drumsynth::barsForSteps (getNumSteps(), noteValue));
     noteValue = nv;
-    setNumSteps (sampler::stepsForBars (bars, nv));
+    setNumSteps (drumsynth::stepsForBars (bars, nv));
 }
 
 void LaneRow::setBars (int bars)
@@ -182,7 +182,7 @@ void LaneRow::setBars (int bars)
     if (bars == getBars())
         return;
 
-    const auto p = sampler::setLaneBars (getNumSteps(), getStepMask(), noteValue, bars);
+    const auto p = drumsynth::setLaneBars (getNumSteps(), getStepMask(), noteValue, bars);
     steps.assign ((size_t) p.numSteps, false);
     for (int i = 0; i < p.numSteps; ++i)
         steps[(size_t) i] = (p.stepMask & (1u << (unsigned) i)) != 0;
@@ -193,7 +193,7 @@ void LaneRow::setBars (int bars)
 
 int LaneRow::getBars() const
 {
-    return sampler::barsForSteps (getNumSteps(), noteValue);
+    return drumsynth::barsForSteps (getNumSteps(), noteValue);
 }
 
 void LaneRow::updateBarsBox()
@@ -203,7 +203,7 @@ void LaneRow::updateBarsBox()
 
 void LaneRow::setNumSteps (int n)
 {
-    n = sampler::clampSteps (n);
+    n = drumsynth::clampSteps (n);
     steps.resize ((size_t) n, false);
     stepsSlider.setValue (n, juce::dontSendNotification);
     updateBarsBox();
@@ -232,10 +232,10 @@ uint32_t LaneRow::getStepMask() const
     return mask;
 }
 
-void LaneRow::setSampleName (const juce::String& name)
+void LaneRow::setSoundName (const juce::String& name)
 {
-    sampleLabel.setText (name, juce::dontSendNotification);
-    sampleLabel.setTooltip (name);
+    soundLabel.setText (name, juce::dontSendNotification);
+    soundLabel.setTooltip (name);
 }
 
 void LaneRow::setTrackName (const juce::String& name)
@@ -330,7 +330,7 @@ void LaneRow::resized()
 
     auto names = area.removeFromLeft (110);
     nameLabel.setBounds (names.removeFromTop (names.getHeight() / 2 + 2));
-    sampleLabel.setBounds (names);
+    soundLabel.setBounds (names);
     soloButton.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 26));
     area.removeFromRight (4);
     muteButton.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 26));
@@ -406,7 +406,7 @@ void LaneRow::StepGrid::paint (juce::Graphics& g)
 
     const auto bounds = getLocalBounds().toFloat();
     const float cellW = bounds.getWidth() / (float) n;
-    const int stepsPerBar = sampler::stepsPerBar (lane.noteValue);
+    const int stepsPerBar = drumsynth::stepsPerBar (lane.noteValue);
     const int stepsPerBeat = stepsPerBar / 4;
 
     // A line at the start of each bar after the first, so 2-bar patterns

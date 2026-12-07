@@ -7,8 +7,6 @@
 TransportBar::TransportBar()
 {
     settingsButton.onClick = [this] { if (onSettings) onSettings(); };
-    loadButton.onClick = [this] { if (onLoad) onLoad(); };
-    loadButton.setTooltip ("Load a WAV or AIFF file into the selected track");
     exportButton.onClick = [this] { if (onExport) onExport(); };
     exportButton.setTooltip ("Render the pattern to a WAV or AIFF file, with optional stems per track");
     projectButton.onClick = [this] { if (onProject) onProject (projectButton); };
@@ -25,24 +23,19 @@ TransportBar::TransportBar()
     };
 
     bpmLabel.setJustificationType (juce::Justification::centredRight);
-    bpmSlider.setRange (sampler::kMinBpm, sampler::kMaxBpm, 1.0);
+    bpmSlider.setRange (drumsynth::kMinBpm, drumsynth::kMaxBpm, 1.0);
     bpmSlider.setValue (120.0, juce::dontSendNotification);
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 52, 24);
     bpmSlider.onValueChange = [this] { if (onBpmChanged) onBpmChanged (bpmSlider.getValue()); };
 
-    recordButton.setClickingTogglesState (true);
-    recordButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc83737));
-    recordButton.setTooltip ("Record from the audio input into the selected track. Click again to stop.");
-    recordButton.onClick = [this] { if (onRecordChanged) onRecordChanged (recordButton.getToggleState()); };
-
-    for (auto* c : std::initializer_list<juce::Component*> { &settingsButton, &projectButton, &loadButton, &exportButton, &playButton,
-                                                              &bpmLabel, &bpmSlider, &recordButton, &meter })
+    for (auto* c : std::initializer_list<juce::Component*> { &settingsButton, &projectButton, &exportButton, &playButton,
+                                                              &bpmLabel, &bpmSlider, &meter })
         addAndMakeVisible (c);
 }
 
 void TransportBar::setBpm (double bpm)
 {
-    bpmSlider.setValue (sampler::clampBpm (bpm), juce::dontSendNotification);
+    bpmSlider.setValue (drumsynth::clampBpm (bpm), juce::dontSendNotification);
 }
 
 void TransportBar::setPlaying (bool shouldPlay)
@@ -56,21 +49,7 @@ void TransportBar::togglePlay()
     playButton.triggerClick();
 }
 
-void TransportBar::setRecording (bool recording, double seconds)
-{
-    recordButton.setToggleState (recording, juce::dontSendNotification);
-
-    if (! recording)
-    {
-        recordButton.setButtonText ("Rec");
-        return;
-    }
-
-    const auto total = (int) seconds;
-    recordButton.setButtonText (juce::String (total / 60) + ":" + juce::String (total % 60).paddedLeft ('0', 2));
-}
-
-void TransportBar::setInputLevel (float level)
+void TransportBar::setOutputLevel (float level)
 {
     meter.setLevel (level);
 }
@@ -89,13 +68,9 @@ void TransportBar::resized()
     area.removeFromLeft (6);
     projectButton.setBounds (area.removeFromLeft (80));
     area.removeFromLeft (6);
-    loadButton.setBounds (area.removeFromLeft (70));
-    area.removeFromLeft (6);
     exportButton.setBounds (area.removeFromLeft (70));
 
     meter.setBounds (area.removeFromRight (120).reduced (0, 6));
-    area.removeFromRight (8);
-    recordButton.setBounds (area.removeFromRight (60));
     area.removeFromRight (16);
     bpmSlider.setBounds (area.removeFromRight (120));
     bpmLabel.setBounds (area.removeFromRight (44));

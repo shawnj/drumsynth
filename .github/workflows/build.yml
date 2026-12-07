@@ -32,7 +32,7 @@ jobs:
       - name: Package DMG
         id: package
         run: |
-          APP=$(find build -name "Sampler.app" -type d -path "*Release*" | head -1)
+          APP=$(find build -name "DrumSynth.app" -type d -path "*Release*" | head -1)
           echo "Found $APP"
           # No Apple Developer account: ad-hoc sign so it runs on Apple silicon.
           codesign --force --deep --sign - "$APP"
@@ -41,12 +41,12 @@ jobs:
           mkdir -p dmg
           cp -R "$APP" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "Sampler" -srcfolder dmg -ov -format UDZO "Sampler-$VERSION.dmg"
-          echo "dmg=Sampler-$VERSION.dmg" >> "$GITHUB_OUTPUT"
+          hdiutil create -volname "DrumSynth" -srcfolder dmg -ov -format UDZO "DrumSynth-$VERSION.dmg"
+          echo "dmg=DrumSynth-$VERSION.dmg" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Sampler-macOS
+          name: DrumSynth-macOS
           path: ${{ steps.package.outputs.dmg }}
 
   release:
@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Sampler-macOS
+          name: DrumSynth-macOS
       - uses: softprops/action-gh-release@v2
         with:
           files: "*.dmg"

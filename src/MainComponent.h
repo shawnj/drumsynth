@@ -2,12 +2,11 @@
 
 #include "AppSettings.h"
 #include "MidiMap.h"
-#include "engine/Recorder.h"
-#include "engine/SamplerEngine.h"
 #include "engine/PatternExporter.h"
+#include "engine/SynthEngine.h"
 #include "project/Project.h"
 #include "ui/LaneRow.h"
-#include "ui/LoopEditor.h"
+#include "ui/SoundEditor.h"
 #include "ui/TransportBar.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -16,11 +15,12 @@
 #include <atomic>
 #include <memory>
 
-// The main window's content: transport bar, track tabs, loop editor and the
-// six drum-player lanes. It also owns the audio device and MIDI input.
+// The main window's content: transport bar, track tabs, the selected track's
+// sound editor and the six drum-player lanes. It also owns the audio device
+// and MIDI input.
 //
-// The audio callback advances the step sequencer, renders the sampler engine
-// with the steps at exact frames, and meters the input.
+// The audio callback advances the step sequencer, renders the synth engine
+// with the steps at exact frames, and meters the output.
 class MainComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             private juce::AudioIODeviceCallback,
@@ -35,12 +35,12 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
 
+    // A dropped .drumsynth file opens that project.
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
-    // Loads up to six files into Tracks 1-6, in order, or opens a .sampler
-    // project folder (command line / Finder "Open With").
-    void loadFilesIntoTracks (const juce::StringArray& files);
+    // Opens the first .drumsynth project among files (command line / Finder "Open With").
+    void openFiles (const juce::StringArray& files);
 
     bool keyPressed (const juce::KeyPress& key) override;
     void parentHierarchyChanged() override;
@@ -62,57 +62,52 @@ private:
 
     void selectTrack (int index);
     void openSettings();
-    void loadSample();
-    void loadIntoTrack (int track, const juce::File& file);
     void trackNameChanged (int track, const juce::String& name);
+    void soundNameChanged (int track);
     void previewTrack();
     // Export
     void openExport();
     exporter::Pattern capturePattern() const;
     void chooseExportFile (const exporter::Options& options);
     void runExport (const exporter::Options& options, const juce::File& file);
-    void updateMidiMap (const sampler::MidiMap& map);
+    void updateMidiMap (const drumsynth::MidiMap& map);
     void pushPattern (int track);
     // Projects
     void showProjectMenu (juce::Component& button);
     void newProject();
     void openProject();
+    void openProjectFile (const juce::File& file);
     void saveProject (bool chooseLocation);
-    juce::String applyProject (const juce::File& folder);
+    juce::String applyProject (const juce::File& file);
+    void applyState (const ProjectState& state);
     ProjectState captureProject() const;
     void resetTracks();
     void updateMuteSolo();
     void updateWindowTitle();
     bool hasContent() const;
 
-    void startRecording();
-    void stopRecording();
-
     AppSettings settings;
     juce::AudioDeviceManager deviceManager;
-    SamplerEngine engine;
-    sampler::Sequencer sequencer;
-    Recorder recorder;
-    int recordingTrack = 0;
+    SynthEngine engine;
+    drumsynth::Sequencer sequencer;
 
     TransportBar transport;
-    std::array<juce::TextButton, sampler::kNumTracks> trackTabs;
-    LoopEditor loopEditor { engine };
-    std::array<std::unique_ptr<LaneRow>, sampler::kNumTracks> lanes;
+    std::array<juce::TextButton, drumsynth::kNumTracks> trackTabs;
+    SoundEditor soundEditor { engine };
+    std::array<std::unique_ptr<LaneRow>, drumsynth::kNumTracks> lanes;
     int selectedTrack = 0;
 
-    juce::File projectFolder;                                  // invalid = unsaved project
-    std::array<juce::File, sampler::kNumTracks> trackFiles;    // source file of each track's sample
+    juce::File projectFile; // invalid = unsaved project
 
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow, exportWindow;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     // Shared between threads.
     std::atomic<double> sampleRate { 44100.0 };
-    std::atomic<float> inputPeak { 0.0f };
+    std::atomic<float> outputPeak { 0.0f };
     std::atomic<uint32_t> midiHits { 0 };        // bit per track, set on note-on
     std::atomic<int> midiChannel { 0 };
-    std::array<std::atomic<int>, sampler::kNumTracks> midiNotes {};
+    std::array<std::atomic<int>, drumsynth::kNumTracks> midiNotes {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

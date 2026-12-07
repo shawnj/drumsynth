@@ -4,88 +4,65 @@ namespace project
 {
 namespace
 {
-const juce::String jsonName { "project.json" };
-const juce::String samplesFolderName { "samples" };
-
-juce::var regionToVar (const sampler::Region& r)
-{
-    auto* o = new juce::DynamicObject();
-    o->setProperty ("start", r.start);
-    o->setProperty ("end", r.end);
-    o->setProperty ("loopStart", r.loopStart);
-    o->setProperty ("loopEnd", r.loopEnd);
-    o->setProperty ("loop", r.loop);
-    return juce::var (o);
-}
-
-sampler::Region varToRegion (const juce::var& v)
-{
-    sampler::Region r;
-    r.start = v.getProperty ("start", 0.0);
-    r.end = v.getProperty ("end", 0.0);
-    r.loopStart = v.getProperty ("loopStart", 0.0);
-    r.loopEnd = v.getProperty ("loopEnd", 0.0);
-    r.loop = v.getProperty ("loop", false);
-    return r;
-}
-
-// Filter types are saved by name so project.json stays readable.
-juce::String filterTypeName (sampler::FilterType type)
+// Filter types are saved by name so the file stays readable.
+juce::String filterTypeName (drumsynth::FilterType type)
 {
     switch (type)
     {
-        case sampler::FilterType::lowPass: return "lowpass";
-        case sampler::FilterType::highPass: return "highpass";
-        case sampler::FilterType::bandPass: return "bandpass";
-        case sampler::FilterType::off: break;
+        case drumsynth::FilterType::lowPass: return "lowpass";
+        case drumsynth::FilterType::highPass: return "highpass";
+        case drumsynth::FilterType::bandPass: return "bandpass";
+        case drumsynth::FilterType::off: break;
     }
     return "off";
 }
 
-sampler::FilterType filterTypeFromName (const juce::String& name)
+drumsynth::FilterType filterTypeFromName (const juce::String& name)
 {
-    if (name == "lowpass") return sampler::FilterType::lowPass;
-    if (name == "highpass") return sampler::FilterType::highPass;
-    if (name == "bandpass") return sampler::FilterType::bandPass;
-    return sampler::FilterType::off;
+    if (name == "lowpass") return drumsynth::FilterType::lowPass;
+    if (name == "highpass") return drumsynth::FilterType::highPass;
+    if (name == "bandpass") return drumsynth::FilterType::bandPass;
+    return drumsynth::FilterType::off;
 }
 
-sampler::NoteValue toNoteValue (int value)
+drumsynth::NoteValue toNoteValue (int value)
 {
     switch (value)
     {
-        case 4: return sampler::NoteValue::quarter;
-        case 8: return sampler::NoteValue::eighth;
-        default: return sampler::NoteValue::sixteenth;
+        case 4: return drumsynth::NoteValue::quarter;
+        case 8: return drumsynth::NoteValue::eighth;
+        default: return drumsynth::NoteValue::sixteenth;
     }
 }
 
-// Copies a sample into the project's samples folder unless it is already
-// there. Returns the path relative to the project folder.
-juce::String storeSample (const juce::File& sample, const juce::File& folder, int track, juce::String& error)
+// Parameters are saved by id ("tune": 50), so engines can gain parameters
+// later without breaking older files.
+juce::var soundToVar (const drumsynth::TrackSound& sound)
 {
-    const auto samplesFolder = folder.getChildFile (samplesFolderName);
+    const auto& spec = drumsynth::engineSpec (sound.engine);
+    auto* params = new juce::DynamicObject();
+    for (int i = 0; i < spec.numParams; ++i)
+        params->setProperty (spec.params[(size_t) i].id, sound.params[(size_t) i]);
+    return juce::var (params);
+}
 
-    if (sample.isAChildOf (samplesFolder))
-        return sample.getRelativePathFrom (folder).replaceCharacter ('\\', '/');
+drumsynth::TrackSound varToSound (const juce::var& engineId, const juce::var& params, const drumsynth::TrackSound& fallback)
+{
+    if (! engineId.isString())
+        return fallback;
 
-    if (! sample.existsAsFile())
+    const auto type = drumsynth::engineFromId (engineId.toString().toRawUTF8(), fallback.engine);
+    drumsynth::TrackSound sound { type, drumsynth::defaultParams (type) };
+    const auto& spec = drumsynth::engineSpec (type);
+
+    for (int i = 0; i < spec.numParams; ++i)
     {
-        error = "Track " + juce::String (track + 1) + "'s sample is missing: " + sample.getFullPathName();
-        return {};
+        const auto& p = spec.params[(size_t) i];
+        const auto value = params.getProperty (p.id, {});
+        if (value.isDouble() || value.isInt() || value.isInt64())
+            sound.params[(size_t) i] = drumsynth::clampParam (type, i, (float) value);
     }
-
-    samplesFolder.createDirectory();
-    // Keep the original name; add a number only if two samples share one.
-    const auto target = samplesFolder.getChildFile (sample.getFileName()).getNonexistentSibling();
-
-    if (! sample.copyFileTo (target))
-    {
-        error = "Could not copy " + sample.getFileName() + " into the project.";
-        return {};
-    }
-
-    return target.getRelativePathFrom (folder).replaceCharacter ('\\', '/');
+    return sound;
 }
 } // namespace
 
@@ -104,35 +81,27 @@ juce::File withExtension (const juce::File& chosen)
     return chosen.hasFileExtension (extension) ? chosen : chosen.withFileExtension (extension);
 }
 
-juce::String save (const ProjectState& state, const juce::File& folder)
+juce::String save (const ProjectState& state, const juce::File& file)
 {
-    if (folder.existsAsFile())
-        return folder.getFileName() + " is a file, not a project folder.";
+    if (file.isDirectory())
+        return file.getFileName() + " is a folder, not a project file.";
 
-    if (const auto result = folder.createDirectory(); result.failed())
-        return "Could not create " + folder.getFullPathName() + ": " + result.getErrorMessage();
+    if (const auto result = file.getParentDirectory().createDirectory(); result.failed())
+        return "Could not create " + file.getParentDirectory().getFullPathName() + ": " + result.getErrorMessage();
 
     auto* root = new juce::DynamicObject();
-    root->setProperty ("app", "Sampler");
+    root->setProperty ("app", "DrumSynth");
     root->setProperty ("version", formatVersion);
     root->setProperty ("bpm", state.bpm);
 
     juce::Array<juce::var> tracks;
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         const auto& t = state.tracks[(size_t) i];
         auto* o = new juce::DynamicObject();
 
-        if (t.sample != juce::File())
-        {
-            juce::String error;
-            const auto relative = storeSample (t.sample, folder, i, error);
-            if (error.isNotEmpty())
-                return error;
-            o->setProperty ("sample", relative);
-        }
-
-        o->setProperty ("region", regionToVar (t.region));
+        o->setProperty ("engine", drumsynth::engineSpec (t.sound.engine).id);
+        o->setProperty ("params", soundToVar (t.sound));
         o->setProperty ("noteValue", static_cast<int> (t.noteValue));
         o->setProperty ("steps", t.numSteps);
         o->setProperty ("pattern", juce::String::toHexString ((juce::int64) t.stepMask));
@@ -140,13 +109,9 @@ juce::String save (const ProjectState& state, const juce::File& folder)
         o->setProperty ("soloed", t.soloed);
         o->setProperty ("volumeDb", t.volumeDb);
         o->setProperty ("pan", t.pan);
-        o->setProperty ("pitchSemitones", t.pitchSemitones);
-        o->setProperty ("pitchCents", t.pitchCents);
         o->setProperty ("filterType", filterTypeName (t.filterType));
         o->setProperty ("filterCutoffHz", t.filterCutoff);
         o->setProperty ("filterResonance", t.filterResonance);
-        o->setProperty ("stretchToBpm", t.stretchOn);
-        o->setProperty ("stretchBeats", t.stretchBeats);
         if (const auto name = cleanTrackName (t.name); name.isNotEmpty())
             o->setProperty ("name", name);
         tracks.add (juce::var (o));
@@ -154,56 +119,49 @@ juce::String save (const ProjectState& state, const juce::File& folder)
     root->setProperty ("tracks", tracks);
 
     // Write to a temp file first so a failed save never leaves a half-written project.
-    const auto json = folder.getChildFile (jsonName);
-    juce::TemporaryFile temp (json);
+    juce::TemporaryFile temp (file);
     if (! temp.getFile().replaceWithText (juce::JSON::toString (juce::var (root))) || ! temp.overwriteTargetFileWithTemporary())
-        return "Could not write " + json.getFullPathName() + ".";
+        return "Could not write " + file.getFullPathName() + ".";
 
     return {};
 }
 
-juce::String load (const juce::File& folder, ProjectState& state)
+juce::String load (const juce::File& file, ProjectState& state)
 {
-    const auto json = folder.getChildFile (jsonName);
-    if (! json.existsAsFile())
-        return folder.getFileName() + " is not a Sampler project (no project.json).";
+    if (! file.existsAsFile())
+        return file.getFileName() + " could not be found.";
 
     juce::var root;
-    if (const auto result = juce::JSON::parse (json.loadFileAsString(), root); result.failed())
-        return "project.json could not be read: " + result.getErrorMessage();
+    if (const auto result = juce::JSON::parse (file.loadFileAsString(), root); result.failed())
+        return file.getFileName() + " could not be read: " + result.getErrorMessage();
+
+    if (root.getProperty ("app", {}).toString() != "DrumSynth")
+        return file.getFileName() + " is not a DrumSynth project.";
 
     if ((int) root.getProperty ("version", 0) > formatVersion)
-        return "This project was saved by a newer version of Sampler.";
+        return "This project was saved by a newer version of DrumSynth.";
 
     ProjectState loaded;
-    loaded.bpm = sampler::clampBpm ((double) root.getProperty ("bpm", 120.0));
+    loaded.bpm = drumsynth::clampBpm ((double) root.getProperty ("bpm", 120.0));
 
     if (const auto* tracks = root.getProperty ("tracks", {}).getArray())
     {
-        for (int i = 0; i < sampler::kNumTracks && i < tracks->size(); ++i)
+        for (int i = 0; i < drumsynth::kNumTracks && i < tracks->size(); ++i)
         {
             const auto& v = tracks->getReference (i);
             auto& t = loaded.tracks[(size_t) i];
 
-            const auto relative = v.getProperty ("sample", {}).toString();
-            if (relative.isNotEmpty())
-                t.sample = folder.getChildFile (relative);
-
-            t.region = varToRegion (v.getProperty ("region", {}));
+            t.sound = varToSound (v.getProperty ("engine", {}), v.getProperty ("params", {}), t.sound);
             t.noteValue = toNoteValue (v.getProperty ("noteValue", 16));
-            t.numSteps = sampler::clampSteps (v.getProperty ("steps", 16));
+            t.numSteps = drumsynth::clampSteps (v.getProperty ("steps", 16));
             t.stepMask = (uint32_t) v.getProperty ("pattern", "0").toString().getHexValue64();
             t.muted = v.getProperty ("muted", false);
             t.soloed = v.getProperty ("soloed", false);
-            t.volumeDb = sampler::clampVolumeDb ((float) v.getProperty ("volumeDb", sampler::kDefaultVolumeDb));
-            t.pan = sampler::clampPan ((float) v.getProperty ("pan", 0.0f));
-            t.pitchSemitones = sampler::clampSemitones ((float) v.getProperty ("pitchSemitones", 0.0f));
-            t.pitchCents = sampler::clampCents ((float) v.getProperty ("pitchCents", 0.0f));
+            t.volumeDb = drumsynth::clampVolumeDb ((float) v.getProperty ("volumeDb", drumsynth::kDefaultVolumeDb));
+            t.pan = drumsynth::clampPan ((float) v.getProperty ("pan", 0.0f));
             t.filterType = filterTypeFromName (v.getProperty ("filterType", "off").toString());
-            t.filterCutoff = sampler::clampCutoff ((float) v.getProperty ("filterCutoffHz", sampler::kDefaultCutoffHz));
-            t.filterResonance = sampler::clampResonance ((float) v.getProperty ("filterResonance", sampler::kDefaultResonance));
-            t.stretchOn = v.getProperty ("stretchToBpm", false);
-            t.stretchBeats = sampler::clampStretchBeats ((double) v.getProperty ("stretchBeats", 4.0));
+            t.filterCutoff = drumsynth::clampCutoff ((float) v.getProperty ("filterCutoffHz", drumsynth::kDefaultCutoffHz));
+            t.filterResonance = drumsynth::clampResonance ((float) v.getProperty ("filterResonance", drumsynth::kDefaultResonance));
             t.name = cleanTrackName (v.getProperty ("name", {}).toString());
         }
     }

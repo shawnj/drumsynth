@@ -2,7 +2,7 @@
 
 #include "MidiMap.h"
 #include "PatternLength.h"
-#include "SamplerEngine.h"
+#include "SynthEngine.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -12,27 +12,22 @@
 
 // Offline export of the drum-player pattern to WAV or AIFF.
 //
-// Export renders with its own SamplerEngine and Sequencer, fed from a snapshot
+// Export renders with its own SynthEngine and Sequencer, fed from a snapshot
 // of the live state, so it runs on a worker thread while the app keeps
-// playing, and it sounds exactly like playback: same voices, volume, pan,
-// pitch, filter, Stretch to BPM, mute and solo.
+// playing, and it sounds exactly like playback: same engines and settings,
+// volume, pan, filter, mute and solo.
 namespace exporter
 {
 // One track as it is when Export is pressed.
 struct Track
 {
-    std::shared_ptr<const SampleData> sample; // null = empty track
-    sampler::Region region;
-    float volumeDb = sampler::kDefaultVolumeDb;
+    drumsynth::TrackSound sound;
+    float volumeDb = drumsynth::kDefaultVolumeDb;
     float pan = 0.0f;
-    float pitchSemitones = 0.0f;
-    float pitchCents = 0.0f;
-    sampler::FilterType filterType = sampler::FilterType::off;
-    float filterCutoff = sampler::kDefaultCutoffHz;
-    float filterResonance = sampler::kDefaultResonance;
-    bool stretchOn = false;    // Stretch to BPM
-    double stretchBeats = 4.0;
-    sampler::NoteValue noteValue = sampler::NoteValue::sixteenth;
+    drumsynth::FilterType filterType = drumsynth::FilterType::off;
+    float filterCutoff = drumsynth::kDefaultCutoffHz;
+    float filterResonance = drumsynth::kDefaultResonance;
+    drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     int numSteps = 16;
     uint32_t stepMask = 0;
     bool muted = false;
@@ -47,7 +42,7 @@ struct Track
 struct Pattern
 {
     double bpm = 120.0;
-    std::array<Track, sampler::kNumTracks> tracks;
+    std::array<Track, drumsynth::kNumTracks> tracks;
 
     // True if any track is soloed: then only soloed tracks are heard.
     bool anySoloed() const noexcept;
@@ -59,7 +54,7 @@ struct Pattern
     bool sounds (int track) const noexcept;
 
     // One full cycle of the lanes that make sound (see PatternLength.h).
-    sampler::CycleLength cycle() const noexcept;
+    drumsynth::CycleLength cycle() const noexcept;
 };
 
 enum class Format

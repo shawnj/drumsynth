@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <numeric>
 
-namespace sampler
+namespace drumsynth
 {
 
 // How long a pattern is, for export. Plain C++ so it can be unit tested.
@@ -68,4 +68,4 @@ inline int64_t sixteenthsToFrames (int64_t sixteenths, double bpm, double sample
     return stepStartSample (sixteenths, clampBpm (bpm), NoteValue::sixteenth, sampleRate);
 }
 
-} // namespace sampler
+} // namespace drumsynth

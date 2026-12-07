@@ -8,7 +8,7 @@ namespace
 {
 juce::File projectsFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Sampler").getChildFile ("Projects");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("DrumSynth").getChildFile ("Projects");
 }
 } // namespace
 
@@ -18,7 +18,6 @@ MainComponent::MainComponent()
 
     // Transport
     transport.onSettings = [this] { openSettings(); };
-    transport.onLoad = [this] { loadSample(); };
     transport.onExport = [this] { openExport(); };
     transport.onProject = [this] (juce::Component& button) { showProjectMenu (button); };
     transport.onPlayStateChanged = [this] (bool shouldPlay)
@@ -27,25 +26,12 @@ MainComponent::MainComponent()
         if (! shouldPlay)
             engine.stopAll();
     };
-    transport.onBpmChanged = [this] (double bpm)
-    {
-        sequencer.setBpm (bpm);
-        engine.setTempo (bpm);
-        loopEditor.tempoChanged();
-    };
+    transport.onBpmChanged = [this] (double bpm) { sequencer.setBpm (bpm); };
     sequencer.setBpm (transport.getBpm());
-    engine.setTempo (transport.getBpm());
-    transport.onRecordChanged = [this] (bool shouldRecord)
-    {
-        if (shouldRecord)
-            startRecording();
-        else
-            stopRecording();
-    };
     addAndMakeVisible (transport);
 
     // Track tabs
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         auto& tab = trackTabs[(size_t) i];
         tab.setButtonText ("Track " + juce::String (i + 1));
@@ -56,11 +42,12 @@ MainComponent::MainComponent()
         addAndMakeVisible (tab);
     }
 
-    loopEditor.onPreview = [this] { previewTrack(); };
-    addAndMakeVisible (loopEditor);
+    soundEditor.onPreview = [this] { previewTrack(); };
+    soundEditor.onEngineChanged = [this] (int track) { soundNameChanged (track); };
+    addAndMakeVisible (soundEditor);
 
     // Drum-player lanes
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         lanes[(size_t) i] = std::make_unique<LaneRow> (i);
         lanes[(size_t) i]->onSelect = [this] (int index) { selectTrack (index); };
@@ -74,16 +61,17 @@ MainComponent::MainComponent()
         };
         lanes[(size_t) i]->onNameChanged = [this] (int index, const juce::String& name) { trackNameChanged (index, name); };
         addAndMakeVisible (*lanes[(size_t) i]);
+        soundNameChanged (i);
     }
 
     selectTrack (0);
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         pushPattern (i);
 
-    // Audio and MIDI devices. Restore the last setup if there is one.
+    // Audio (output only) and MIDI devices. Restore the last setup if there is one.
     const auto savedState = settings.getAudioDeviceState();
-    const auto error = deviceManager.initialise (2, 2, savedState.get(), true);
+    const auto error = deviceManager.initialise (0, 2, savedState.get(), true);
     if (error.isNotEmpty())
     {
         DBG ("Audio device error: " << error);
@@ -102,7 +90,7 @@ MainComponent::MainComponent()
     startTimerHz (30);
 
     // Reopen the project from last time, if it still exists.
-    if (const auto last = settings.getLastProject(); last.isDirectory())
+    if (const auto last = settings.getLastProject(); last.existsAsFile())
         if (applyProject (last).isNotEmpty())
             resetTracks();
 }
@@ -110,7 +98,6 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
-    recorder.stop();
     deviceManager.removeChangeListener (this);
     deviceManager.removeMidiInputDeviceCallback ({}, this);
     deviceManager.removeAudioCallback (this);
@@ -132,65 +119,28 @@ void MainComponent::audioDeviceAboutToStart (juce::AudioIODevice* device)
 
 void MainComponent::audioDeviceStopped() {}
 
-void MainComponent::audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
+void MainComponent::audioDeviceIOCallbackWithContext (const float* const*, int,
                                                       float* const* outputChannelData, int numOutputChannels,
                                                       int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
-    float peak = 0.0f;
-    for (int ch = 0; ch < numInputChannels; ++ch)
-        if (inputChannelData[ch] != nullptr)
-            peak = juce::jmax (peak, juce::FloatVectorOperations::findMaximum (inputChannelData[ch], numSamples),
-                               -juce::FloatVectorOperations::findMinimum (inputChannelData[ch], numSamples));
-
-    recorder.process (inputChannelData, numInputChannels, numSamples);
-
-    // Keep the highest peak until the UI reads it.
-    auto previous = inputPeak.load();
-    while (peak > previous && ! inputPeak.compare_exchange_weak (previous, peak)) {}
-
     for (int ch = 0; ch < numOutputChannels; ++ch)
         if (outputChannelData[ch] != nullptr)
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
 
     // Steps that start in this block, then render with them at exact frames.
-    std::array<sampler::StepEvent, 128> events;
+    std::array<drumsynth::StepEvent, 128> events;
     const int numEvents = sequencer.advance (sampleRate.load(), numSamples, events.data(), (int) events.size());
     engine.render (outputChannelData, numOutputChannels, numSamples, events.data(), numEvents);
-}
 
-void MainComponent::startRecording()
-{
-    auto* device = deviceManager.getCurrentAudioDevice();
-    const int inputs = device != nullptr ? device->getActiveInputChannels().countNumberOfSetBits() : 0;
-    const double rate = device != nullptr ? device->getCurrentSampleRate() : 0.0;
+    float peak = 0.0f;
+    for (int ch = 0; ch < numOutputChannels; ++ch)
+        if (outputChannelData[ch] != nullptr)
+            peak = juce::jmax (peak, juce::FloatVectorOperations::findMaximum (outputChannelData[ch], numSamples),
+                               -juce::FloatVectorOperations::findMinimum (outputChannelData[ch], numSamples));
 
-    recordingTrack = selectedTrack;
-    const auto error = recorder.start (Recorder::makeRecordingFile (settings.getRecordingsFolder(), recordingTrack), rate,
-                                       juce::jmin (2, inputs), settings.getRecordBitDepth());
-    if (error.isNotEmpty())
-    {
-        transport.setRecording (false);
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not start recording",
-                                                error, {}, this);
-        return;
-    }
-
-    transport.setRecording (true, 0.0);
-}
-
-void MainComponent::stopRecording()
-{
-    const bool dropped = recorder.hasDroppedSamples();
-    const auto file = recorder.stop();
-    transport.setRecording (false);
-
-    if (file.existsAsFile())
-        loadIntoTrack (recordingTrack, file);
-
-    if (dropped)
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Recording has gaps",
-                                                "The disk could not keep up, so parts of the recording were lost.",
-                                                {}, this);
+    // Keep the highest peak until the UI reads it.
+    auto previous = outputPeak.load();
+    while (peak > previous && ! outputPeak.compare_exchange_weak (previous, peak)) {}
 }
 
 void MainComponent::pushPattern (int track)
@@ -204,33 +154,27 @@ void MainComponent::pushPattern (int track)
 
 void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
 {
-    if (! message.isNoteOnOrOff())
+    // Drum hits are one-shots, so note-offs are ignored.
+    if (! message.isNoteOn())
         return;
 
-    sampler::MidiMap map;
+    drumsynth::MidiMap map;
     map.channel = midiChannel.load();
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         map.notes[(size_t) i] = midiNotes[(size_t) i].load();
 
     const int track = map.trackForNote (message.getNoteNumber(), message.getChannel());
     if (track < 0)
         return;
 
-    if (message.isNoteOn())
-    {
-        engine.trigger (track, message.getFloatVelocity());
-        midiHits.fetch_or (1u << (unsigned) track);
-    }
-    else
-    {
-        engine.release (track);
-    }
+    engine.trigger (track, message.getFloatVelocity());
+    midiHits.fetch_or (1u << (unsigned) track);
 }
 
-void MainComponent::updateMidiMap (const sampler::MidiMap& map)
+void MainComponent::updateMidiMap (const drumsynth::MidiMap& map)
 {
     midiChannel.store (map.channel);
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         midiNotes[(size_t) i].store (map.notes[(size_t) i]);
 }
 
@@ -246,21 +190,12 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void MainComponent::timerCallback()
 {
-    transport.setInputLevel (inputPeak.exchange (0.0f));
-    loopEditor.updatePlayPosition();
-
-    if (recorder.isRecording())
-    {
-        const auto seconds = recorder.getSecondsRecorded();
-        transport.setRecording (true, seconds);
-
-        // Stop before a take becomes longer than a track can load.
-        if (seconds * sampleRate.load() >= (double) SamplerEngine::maxFileFrames)
-            stopRecording();
-    }
+    transport.setOutputLevel (outputPeak.exchange (0.0f));
+    soundEditor.setOutputSampleRate (sampleRate.load());
+    soundEditor.updatePlayPosition();
 
     const auto hits = midiHits.exchange (0);
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         if ((hits & (1u << (unsigned) i)) != 0)
             lanes[(size_t) i]->flash();
 
@@ -268,7 +203,7 @@ void MainComponent::timerCallback()
     const bool isPlaying = sequencer.isPlaying();
     const auto beats = sequencer.getBeatPosition();
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         lanes[(size_t) i]->setPlayheadStep (isPlaying ? sequencer.stepAt (i, beats) : -1);
 }
 
@@ -276,10 +211,10 @@ void MainComponent::selectTrack (int index)
 {
     selectedTrack = index;
     trackTabs[(size_t) index].setToggleState (true, juce::dontSendNotification);
-    loopEditor.setTrackIndex (index);
-    loopEditor.setTrackName (project::displayTrackName (index, lanes[(size_t) index]->getTrackName()));
+    soundEditor.setTrackIndex (index);
+    soundEditor.setTrackName (project::displayTrackName (index, lanes[(size_t) index]->getTrackName()));
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         lanes[(size_t) i]->setSelected (i == index);
 }
 
@@ -292,7 +227,7 @@ void MainComponent::openSettings()
     }
 
     auto content = std::make_unique<SettingsComponent> (deviceManager, settings);
-    content->onMidiMapChanged = [this] (const sampler::MidiMap& map) { updateMidiMap (map); };
+    content->onMidiMapChanged = [this] (const drumsynth::MidiMap& map) { updateMidiMap (map); };
     content->setSize (SettingsComponent::preferredWidth, SettingsComponent::preferredHeight);
 
     juce::DialogWindow::LaunchOptions options;
@@ -307,44 +242,23 @@ void MainComponent::openSettings()
     settingsWindow = options.launchAsync();
 }
 
-void MainComponent::loadSample()
-{
-    fileChooser = std::make_unique<juce::FileChooser> ("Load a sample into " + project::displayTrackName (selectedTrack, lanes[(size_t) selectedTrack]->getTrackName()),
-                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                       "*.wav;*.aif;*.aiff");
-
-    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this, track = selectedTrack] (const juce::FileChooser& chooser)
-                              {
-                                  const auto file = chooser.getResult();
-                                  if (file.existsAsFile())
-                                      loadIntoTrack (track, file);
-                              });
-}
-
 void MainComponent::trackNameChanged (int track, const juce::String& name)
 {
     const auto display = project::displayTrackName (track, name);
     trackTabs[(size_t) track].setButtonText (display);
     trackTabs[(size_t) track].setTooltip (display + " (double-click its name in the lane to rename)");
     if (track == selectedTrack)
-        loopEditor.setTrackName (display);
+        soundEditor.setTrackName (display);
 }
 
-void MainComponent::loadIntoTrack (int track, const juce::File& file)
+void MainComponent::soundNameChanged (int track)
 {
-    const auto error = engine.loadFile (track, file);
-    if (error.isNotEmpty())
-    {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not load sample", error,
-                                                {}, this);
-        return;
-    }
+    lanes[(size_t) track]->setSoundName (drumsynth::engineSpec (engine.getEngine (track)).name);
+}
 
-    trackFiles[(size_t) track] = file;
-    lanes[(size_t) track]->setSampleName (file.getFileNameWithoutExtension());
-    selectTrack (track);
-    loopEditor.sampleChanged();
+void MainComponent::previewTrack()
+{
+    engine.trigger (selectedTrack, 1.0f);
 }
 
 // ---------------------------------------------------------------------------
@@ -352,9 +266,16 @@ void MainComponent::loadIntoTrack (int track, const juce::File& file)
 
 bool MainComponent::hasContent() const
 {
-    for (const auto& f : trackFiles)
-        if (f != juce::File())
+    // Anything that differs from a new project: steps, names or sounds.
+    const auto current = captureProject();
+    const ProjectState fresh;
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
+    {
+        const auto& a = current.tracks[(size_t) i];
+        const auto& b = fresh.tracks[(size_t) i];
+        if (a.stepMask != 0 || a.name.isNotEmpty() || a.sound.engine != b.sound.engine || a.sound.params != b.sound.params)
             return true;
+    }
     return false;
 }
 
@@ -393,9 +314,9 @@ void MainComponent::parentHierarchyChanged()
 void MainComponent::updateWindowTitle()
 {
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
-        window->setName (projectFolder == juce::File()
-                             ? juce::String ("Sampler")
-                             : projectFolder.getFileNameWithoutExtension() + " - Sampler");
+        window->setName (projectFile == juce::File()
+                             ? juce::String ("DrumSynth")
+                             : projectFile.getFileNameWithoutExtension() + " - DrumSynth");
 }
 
 // Works out which lanes the sequencer plays from every lane's mute and solo.
@@ -405,42 +326,45 @@ void MainComponent::updateMuteSolo()
     for (const auto& lane : lanes)
         anySoloed = anySoloed || (lane != nullptr && lane->isSoloed());
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         auto* lane = lanes[(size_t) i].get();
         if (lane == nullptr)
             continue;
-        const bool silenced = ! sampler::isTrackAudible (lane->isMuted(), lane->isSoloed(), anySoloed);
+        const bool silenced = ! drumsynth::isTrackAudible (lane->isMuted(), lane->isSoloed(), anySoloed);
         sequencer.setMuted (i, silenced);
         engine.setSilenced (i, silenced); // cut what is ringing right away
         lane->setSilencedBySolo (anySoloed && ! lane->isSoloed());
     }
 }
 
-void MainComponent::resetTracks()
+void MainComponent::applyState (const ProjectState& state)
 {
     transport.setPlaying (false);
     sequencer.setPlaying (false);
     engine.stopAll();
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
-        engine.clearTrack (i);
-        engine.setPitch (i, 0.0f, 0.0f);
-        engine.setFilter (i, sampler::FilterType::off, sampler::kDefaultCutoffHz, sampler::kDefaultResonance);
-        trackFiles[(size_t) i] = juce::File();
-        lanes[(size_t) i]->setSampleName ({});
-        lanes[(size_t) i]->setState (sampler::NoteValue::sixteenth, 16, 0, false);
-        lanes[(size_t) i]->setTrackName ({});
-        trackNameChanged (i, {});
+        const auto& t = state.tracks[(size_t) i];
+        engine.setSound (i, t.sound);
+        engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
+        lanes[(size_t) i]->setState (t.noteValue, t.numSteps, t.stepMask, t.muted, t.volumeDb, t.pan, t.soloed);
+        lanes[(size_t) i]->setTrackName (t.name);
+        trackNameChanged (i, t.name);
+        soundNameChanged (i);
     }
 
-    transport.setBpm (120.0);
-    sequencer.setBpm (120.0);
-    engine.setTempo (120.0);
-    projectFolder = juce::File();
+    transport.setBpm (state.bpm);
+    sequencer.setBpm (state.bpm);
     selectTrack (0);
-    loopEditor.sampleChanged();
+    soundEditor.soundChanged();
+}
+
+void MainComponent::resetTracks()
+{
+    applyState (ProjectState());
+    projectFile = juce::File();
     updateWindowTitle();
 }
 
@@ -456,7 +380,7 @@ void MainComponent::newProject()
     const auto options = juce::MessageBoxOptions()
                              .withIconType (juce::MessageBoxIconType::QuestionIcon)
                              .withTitle ("New project")
-                             .withMessage ("Clear all tracks and patterns? Anything not saved will be lost.")
+                             .withMessage ("Start again from the default kit with empty patterns? Anything not saved will be lost.")
                              .withButton ("Clear", 1)
                              .withButton ("Cancel", 0)
                              .withAssociatedComponent (this);
@@ -476,17 +400,12 @@ ProjectState MainComponent::captureProject() const
     ProjectState state;
     state.bpm = transport.getBpm();
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         auto& t = state.tracks[(size_t) i];
         const auto& lane = *lanes[(size_t) i];
 
-        if (engine.getSample (i) != nullptr)
-        {
-            t.sample = trackFiles[(size_t) i];
-            t.region = engine.getRegion (i);
-        }
-
+        t.sound = engine.getSound (i);
         t.noteValue = lane.getNoteValue();
         t.numSteps = lane.getNumSteps();
         t.stepMask = lane.getStepMask();
@@ -494,123 +413,73 @@ ProjectState MainComponent::captureProject() const
         t.soloed = lane.isSoloed();
         t.volumeDb = lane.getVolumeDb();
         t.pan = lane.getPan();
-        t.pitchSemitones = engine.getPitchSemitones (i);
-        t.pitchCents = engine.getPitchCents (i);
         t.filterType = engine.getFilterType (i);
         t.filterCutoff = engine.getFilterCutoff (i);
         t.filterResonance = engine.getFilterResonance (i);
-        t.stretchOn = engine.isStretchOn (i);
-        t.stretchBeats = engine.getStretchBeats (i);
         t.name = lane.getTrackName();
     }
 
     return state;
 }
 
-juce::String MainComponent::applyProject (const juce::File& folder)
+juce::String MainComponent::applyProject (const juce::File& file)
 {
     ProjectState state;
-    if (const auto error = project::load (folder, state); error.isNotEmpty())
+    if (const auto error = project::load (file, state); error.isNotEmpty())
         return error;
 
-    resetTracks();
-    juce::StringArray problems;
-
-    for (int i = 0; i < sampler::kNumTracks; ++i)
-    {
-        const auto& t = state.tracks[(size_t) i];
-        lanes[(size_t) i]->setState (t.noteValue, t.numSteps, t.stepMask, t.muted, t.volumeDb, t.pan, t.soloed);
-        engine.setPitch (i, t.pitchSemitones, t.pitchCents);
-        engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
-        lanes[(size_t) i]->setTrackName (t.name);
-        trackNameChanged (i, t.name);
-
-        if (t.sample == juce::File())
-            continue;
-
-        if (const auto error = engine.loadFile (i, t.sample); error.isNotEmpty())
-        {
-            problems.add ("Track " + juce::String (i + 1) + ": " + error);
-            continue;
-        }
-
-        engine.setRegion (i, t.region);
-        engine.setLooping (i, t.region.loop);
-        engine.setStretch (i, t.stretchOn, t.stretchBeats);
-        trackFiles[(size_t) i] = t.sample;
-        lanes[(size_t) i]->setSampleName (t.sample.getFileNameWithoutExtension());
-    }
-
-    transport.setBpm (state.bpm);
-    sequencer.setBpm (state.bpm);
-    engine.setTempo (state.bpm);
-    projectFolder = folder;
-    settings.setLastProject (folder);
-    selectTrack (0);
-    loopEditor.sampleChanged();
+    applyState (state);
+    projectFile = file;
+    settings.setLastProject (file);
     updateWindowTitle();
-
-    if (! problems.isEmpty())
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Some samples could not be loaded",
-                                                problems.joinIntoString ("\n"), {}, this);
     return {};
+}
+
+void MainComponent::openProjectFile (const juce::File& file)
+{
+    if (const auto error = applyProject (file); error.isNotEmpty())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open project", error, {}, this);
 }
 
 void MainComponent::openProject()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Open a Sampler project", projectsFolder(), "*.sampler");
-    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories
-                                  | juce::FileBrowserComponent::canSelectFiles,
+    projectsFolder().createDirectory();
+    fileChooser = std::make_unique<juce::FileChooser> ("Open a DrumSynth project", projectsFolder(), "*.drumsynth");
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& chooser)
                               {
-                                  auto folder = chooser.getResult();
-                                  if (folder == juce::File())
-                                      return;
-
-                                  // Picking project.json inside the folder works too.
-                                  if (folder.existsAsFile())
-                                      folder = folder.getParentDirectory();
-
-                                  if (const auto error = applyProject (folder); error.isNotEmpty())
-                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                              "Could not open project", error, {}, this);
+                                  const auto file = chooser.getResult();
+                                  if (file != juce::File())
+                                      openProjectFile (file);
                               });
 }
 
 void MainComponent::saveProject (bool chooseLocation)
 {
-    auto writeTo = [this] (const juce::File& folder)
+    auto writeTo = [this] (const juce::File& file)
     {
-        if (const auto error = project::save (captureProject(), folder); error.isNotEmpty())
+        if (const auto error = project::save (captureProject(), file); error.isNotEmpty())
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not save project",
                                                     error, {}, this);
             return;
         }
 
-        // Point the tracks at the copies inside the project, so later saves
-        // do not copy them again.
-        ProjectState saved;
-        if (project::load (folder, saved).isEmpty())
-            for (int i = 0; i < sampler::kNumTracks; ++i)
-                if (saved.tracks[(size_t) i].sample != juce::File())
-                    trackFiles[(size_t) i] = saved.tracks[(size_t) i].sample;
-
-        projectFolder = folder;
-        settings.setLastProject (folder);
+        projectFile = file;
+        settings.setLastProject (file);
         updateWindowTitle();
     };
 
-    if (! chooseLocation && projectFolder != juce::File())
+    if (! chooseLocation && projectFile != juce::File())
     {
-        writeTo (projectFolder);
+        writeTo (projectFile);
         return;
     }
 
-    const auto suggested = projectFolder != juce::File() ? projectFolder : projectsFolder().getChildFile ("Untitled.sampler");
+    const auto suggested = projectFile != juce::File() ? projectFile : projectsFolder().getChildFile ("Untitled.drumsynth");
     projectsFolder().createDirectory();
 
-    fileChooser = std::make_unique<juce::FileChooser> ("Save Sampler project", suggested, "*.sampler");
+    fileChooser = std::make_unique<juce::FileChooser> ("Save DrumSynth project", suggested, "*.drumsynth");
     fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                               [writeTo] (const juce::FileChooser& chooser)
                               {
@@ -620,69 +489,30 @@ void MainComponent::saveProject (bool chooseLocation)
                               });
 }
 
-void MainComponent::loadFilesIntoTracks (const juce::StringArray& files)
+void MainComponent::openFiles (const juce::StringArray& files)
 {
-    // A .sampler project folder opens the project instead.
     for (const auto& f : files)
     {
         const juce::File file (juce::File::getCurrentWorkingDirectory().getChildFile (f.unquoted()));
-        if (file.isDirectory() && file.hasFileExtension (project::extension))
+        if (file.existsAsFile() && file.hasFileExtension (project::extension))
         {
-            if (const auto error = applyProject (file); error.isNotEmpty())
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open project",
-                                                        error, {}, this);
+            openProjectFile (file);
             return;
         }
     }
-
-    int track = 0;
-    for (const auto& f : files)
-    {
-        const juce::File file (juce::File::getCurrentWorkingDirectory().getChildFile (f.unquoted()));
-        if (track < sampler::kNumTracks && file.existsAsFile() && file.hasFileExtension ("wav;aif;aiff"))
-            loadIntoTrack (track++, file);
-    }
-
-    if (track > 0)
-        selectTrack (0);
-}
-
-void MainComponent::previewTrack()
-{
-    const int track = selectedTrack;
-
-    // Preview starts the track; pressing it again stops a playing loop.
-    if (engine.isLooping (track) && engine.getPlayPosition (track) >= 0.0)
-        engine.release (track);
-    else
-        engine.trigger (track, 1.0f);
 }
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff"))
+        if (juce::File (f).hasFileExtension (project::extension))
             return true;
     return false;
 }
 
-void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
+void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 {
-    // Dropped on a lane: load into that track. Anywhere else: the selected track.
-    int track = selectedTrack;
-    for (int i = 0; i < sampler::kNumTracks; ++i)
-        if (lanes[(size_t) i]->getBounds().contains (x, y))
-            track = i;
-
-    for (const auto& f : files)
-    {
-        const juce::File file (f);
-        if (file.hasFileExtension ("wav;aif;aiff"))
-        {
-            loadIntoTrack (track, file);
-            return;
-        }
-    }
+    openFiles (files);
 }
 
 // ---------------------------------------------------------------------------
@@ -708,11 +538,11 @@ void MainComponent::resized()
     }
     area.removeFromTop (6);
 
-    // Lanes take a fixed height at the bottom; the loop editor gets the rest.
+    // Lanes take a fixed height at the bottom; the sound editor gets the rest.
     constexpr int laneHeight = 62, laneGap = 8;
-    auto lanesArea = area.removeFromBottom (sampler::kNumTracks * (laneHeight + laneGap));
+    auto lanesArea = area.removeFromBottom (drumsynth::kNumTracks * (laneHeight + laneGap));
     area.removeFromBottom (6);
-    loopEditor.setBounds (area);
+    soundEditor.setBounds (area);
 
     for (auto& lane : lanes)
     {
@@ -800,23 +630,17 @@ exporter::Pattern MainComponent::capturePattern() const
     exporter::Pattern p;
     p.bpm = transport.getBpm();
 
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
         auto& t = p.tracks[(size_t) i];
         const auto& lane = *lanes[(size_t) i];
 
-        // Samples are immutable once loaded, so sharing them with the worker is safe.
-        t.sample = engine.getSample (i);
-        t.region = engine.getRegion (i);
+        t.sound = engine.getSound (i);
         t.volumeDb = lane.getVolumeDb();
         t.pan = lane.getPan();
-        t.pitchSemitones = engine.getPitchSemitones (i);
-        t.pitchCents = engine.getPitchCents (i);
         t.filterType = engine.getFilterType (i);
         t.filterCutoff = engine.getFilterCutoff (i);
         t.filterResonance = engine.getFilterResonance (i);
-        t.stretchOn = engine.isStretchOn (i);
-        t.stretchBeats = engine.getStretchBeats (i);
         t.noteValue = lane.getNoteValue();
         t.numSteps = lane.getNumSteps();
         t.stepMask = lane.getStepMask();
@@ -868,7 +692,7 @@ void MainComponent::chooseExportFile (const exporter::Options& options)
     const auto folder = settings.getExportFolder();
     folder.createDirectory();
 
-    const auto name = projectFolder != juce::File() ? projectFolder.getFileNameWithoutExtension() : juce::String ("Pattern");
+    const auto name = projectFile != juce::File() ? projectFile.getFileNameWithoutExtension() : juce::String ("Pattern");
     const auto ext = juce::String (exporter::extension (options.format));
     const auto suggested = folder.getChildFile (name + ext);
 

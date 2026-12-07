@@ -17,5 +17,5 @@ entries = {"icp4": 16, "ic11": 32, "icp5": 32, "ic12": 64, "ic07": 128,
 icns = icnsutil.IcnsFile()
 for key, size in entries.items():
     icns.add_media(key, data=png(size))
-icns.write(str(ICON_DIR / "Sampler.icns"))
-print("wrote", ICON_DIR / "icon-1024.png", "and", ICON_DIR / "Sampler.icns")
+icns.write(str(ICON_DIR / "DrumSynth.icns"))
+print("wrote", ICON_DIR / "icon-1024.png", "and", ICON_DIR / "DrumSynth.icns")

@@ -3,34 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
-namespace sampler
+namespace drumsynth
 {
 
-// Per-track pitch and filter. Plain C++ so it can be unit tested.
-
-// --- Pitch ------------------------------------------------------------------
-// Pitch works by resampling: the voice reads the sample faster or slower, so
-// pitch and length change together (like a tape or a classic sampler).
-
-constexpr float kMaxPitchSemitones = 24.0f;
-constexpr float kMaxPitchCents = 100.0f;
-
-inline float clampSemitones (float semis) noexcept
-{
-    return std::isfinite (semis) ? std::clamp (std::round (semis), -kMaxPitchSemitones, kMaxPitchSemitones) : 0.0f;
-}
-
-inline float clampCents (float cents) noexcept
-{
-    return std::isfinite (cents) ? std::clamp (cents, -kMaxPitchCents, kMaxPitchCents) : 0.0f;
-}
-
-// Playback-rate multiplier: +12 semitones = 2x, -12 = 0.5x.
-inline double pitchRatio (float semitones, float cents) noexcept
-{
-    const double total = static_cast<double> (clampSemitones (semitones)) + static_cast<double> (clampCents (cents)) / 100.0;
-    return std::pow (2.0, total / 12.0);
-}
+// Per-track filter. Plain C++ so it can be unit tested.
 
 // --- Filter -----------------------------------------------------------------
 
@@ -230,4 +206,4 @@ private:
     ChannelState state[2];
 };
 
-} // namespace sampler
+} // namespace drumsynth

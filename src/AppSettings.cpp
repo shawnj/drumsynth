@@ -1,13 +1,9 @@
 #include "AppSettings.h"
 
-#include "engine/Recorder.h"
-
 namespace
 {
-const juce::Identifier recordBitDepthKey { "recordBitDepth" };
 const juce::Identifier midiChannelKey { "midiChannel" };
 const juce::Identifier audioDeviceStateKey { "audioDeviceState" };
-const juce::Identifier recordingsFolderKey { "recordingsFolder" };
 
 juce::String midiNoteKey (int track) { return "midiNoteTrack" + juce::String (track + 1); }
 } // namespace
@@ -15,9 +11,9 @@ juce::String midiNoteKey (int track) { return "midiNoteTrack" + juce::String (tr
 AppSettings::AppSettings()
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "Sampler";
+    options.applicationName = "DrumSynth";
     options.filenameSuffix = "settings";
-    options.folderName = "Sampler";
+    options.folderName = "DrumSynth";
     options.osxLibrarySubFolder = "Application Support";
     options.storageFormat = juce::PropertiesFile::storeAsXML;
     appProperties.setStorageParameters (options);
@@ -34,43 +30,26 @@ juce::File AppSettings::getLastProject() const
     return path.isNotEmpty() ? juce::File (path) : juce::File();
 }
 
-void AppSettings::setLastProject (const juce::File& folder)
+void AppSettings::setLastProject (const juce::File& file)
 {
-    props().setValue ("lastProject", folder == juce::File() ? juce::String() : folder.getFullPathName());
+    props().setValue ("lastProject", file == juce::File() ? juce::String() : file.getFullPathName());
     props().saveIfNeeded();
 }
 
-int AppSettings::getRecordBitDepth() const
+drumsynth::MidiMap AppSettings::getMidiMap() const
 {
-    const auto bits = props().getIntValue (recordBitDepthKey.toString(), 24);
+    drumsynth::MidiMap map;
 
-    for (auto supported : supportedBitDepths)
-        if (bits == supported)
-            return bits;
-
-    return 24;
-}
-
-void AppSettings::setRecordBitDepth (int bits)
-{
-    props().setValue (recordBitDepthKey.toString(), bits);
-    props().saveIfNeeded();
-}
-
-sampler::MidiMap AppSettings::getMidiMap() const
-{
-    sampler::MidiMap map;
-
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         map.notes[(size_t) i] = juce::jlimit (0, 127, props().getIntValue (midiNoteKey (i), map.notes[(size_t) i]));
 
     map.channel = juce::jlimit (0, 16, props().getIntValue (midiChannelKey.toString(), 0));
     return map;
 }
 
-void AppSettings::setMidiMap (const sampler::MidiMap& map)
+void AppSettings::setMidiMap (const drumsynth::MidiMap& map)
 {
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         props().setValue (midiNoteKey (i), map.notes[(size_t) i]);
 
     props().setValue (midiChannelKey.toString(), map.channel);
@@ -91,7 +70,7 @@ exporter::Options AppSettings::getExportOptions() const
         o.sampleRate = rate;
 
     const auto bars = props().getIntValue ("exportBars", 0);
-    o.bars = bars <= 0 ? 0 : sampler::clampExportBars (bars);
+    o.bars = bars <= 0 ? 0 : drumsynth::clampExportBars (bars);
     o.stems = props().getBoolValue ("exportStems", false);
     o.ringOut = props().getBoolValue ("exportRingOut", false);
     return o;
@@ -114,33 +93,13 @@ juce::File AppSettings::getExportFolder() const
     if (path.isNotEmpty() && juce::File::isAbsolutePath (path) && juce::File (path).isDirectory())
         return juce::File (path);
 
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Sampler").getChildFile ("Exports");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("DrumSynth").getChildFile ("Exports");
 }
 
 void AppSettings::setExportFolder (const juce::File& folder)
 {
     props().setValue ("exportFolder", folder.getFullPathName());
     props().saveIfNeeded();
-}
-
-juce::File AppSettings::getRecordingsFolder() const
-{
-    return Recorder::resolveRecordingsFolder (props().getValue (recordingsFolderKey.toString()));
-}
-
-void AppSettings::setRecordingsFolder (const juce::File& folder)
-{
-    // Choosing the default folder clears the setting, so it follows the
-    // default if that ever moves.
-    const bool isDefault = folder == juce::File() || folder == Recorder::getDefaultRecordingsFolder();
-    props().setValue (recordingsFolderKey.toString(), isDefault ? juce::String() : folder.getFullPathName());
-    props().saveIfNeeded();
-}
-
-bool AppSettings::isChosenRecordingsFolderMissing() const
-{
-    const auto saved = props().getValue (recordingsFolderKey.toString());
-    return saved.isNotEmpty() && ! (juce::File::isAbsolutePath (saved) && juce::File (saved).isDirectory());
 }
 
 std::unique_ptr<juce::XmlElement> AppSettings::getAudioDeviceState() const

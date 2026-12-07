@@ -1,11 +1,10 @@
 #pragma once
 
+#include "DrumSynth.h"
 #include "MidiMap.h"
 #include "Mixer.h"
 #include "Timing.h"
-#include "TimeStretch.h"
 #include "TrackFx.h"
-#include "Voice.h"
 
 #include <juce_core/juce_core.h>
 
@@ -15,50 +14,48 @@
 // without any UI.
 struct TrackState
 {
-    juce::File sample;                 // absolute path; invalid File = empty track
-    sampler::Region region;            // in source frames; region.loop = loop mode
-    sampler::NoteValue noteValue = sampler::NoteValue::sixteenth;
+    drumsynth::TrackSound sound;       // engine and its parameter values
+    drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     int numSteps = 16;
     uint32_t stepMask = 0;
     bool muted = false;
-    float volumeDb = sampler::kDefaultVolumeDb; // missing in older projects: 0 dB
-    float pan = 0.0f;                           // missing in older projects: centre
-    // Missing in older projects: no pitch change, filter off.
-    float pitchSemitones = 0.0f;
-    float pitchCents = 0.0f;
-    sampler::FilterType filterType = sampler::FilterType::off;
-    float filterCutoff = sampler::kDefaultCutoffHz;
-    float filterResonance = sampler::kDefaultResonance;
-    // Stretch to BPM; missing in older projects: off.
-    bool stretchOn = false;
-    double stretchBeats = 4.0;
-    juce::String name;                          // empty = default "Track N"
-    bool soloed = false;                        // missing in older projects: off
+    bool soloed = false;
+    float volumeDb = drumsynth::kDefaultVolumeDb;
+    float pan = 0.0f;
+    drumsynth::FilterType filterType = drumsynth::FilterType::off;
+    float filterCutoff = drumsynth::kDefaultCutoffHz;
+    float filterResonance = drumsynth::kDefaultResonance;
+    juce::String name;                 // empty = default "Track N"
 };
 
 struct ProjectState
 {
+    ProjectState()
+    {
+        for (int i = 0; i < drumsynth::kNumTracks; ++i)
+            tracks[(size_t) i].sound = drumsynth::defaultTrackSound (i);
+    }
+
     double bpm = 120.0;
-    std::array<TrackState, sampler::kNumTracks> tracks;
+    std::array<TrackState, drumsynth::kNumTracks> tracks;
 };
 
-// A project is a folder named "<name>.sampler" holding project.json and a
-// samples/ folder with a copy of every sample it uses, so it can be moved or
-// backed up as one unit.
+// A project is one JSON file, "<name>.drumsynth". There are no samples to
+// carry along, so the file is all there is.
 namespace project
 {
-constexpr const char* extension = ".sampler";
+constexpr const char* extension = ".drumsynth";
 constexpr int formatVersion = 1;
 
-// Saves state into folder (created if needed). Samples outside the folder are
-// copied into folder/samples. Returns an error message, or empty on success.
-juce::String save (const ProjectState& state, const juce::File& folder);
+// Saves state to file (its folder is created if needed). Returns an error
+// message, or empty on success.
+juce::String save (const ProjectState& state, const juce::File& file);
 
-// Loads folder/project.json. Sample paths come back absolute. Returns an
-// error message, or empty on success.
-juce::String load (const juce::File& folder, ProjectState& state);
+// Loads a project file. Anything missing or out of range falls back to the
+// default kit and settings. Returns an error message, or empty on success.
+juce::String load (const juce::File& file, ProjectState& state);
 
-// Makes sure a chosen path ends in ".sampler".
+// Makes sure a chosen path ends in ".drumsynth".
 juce::File withExtension (const juce::File& chosen);
 
 // Track names: one line, trimmed, at most maxTrackNameLength characters.

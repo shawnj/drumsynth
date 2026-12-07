@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace sampler
+namespace drumsynth
 {
 
 // A step that falls inside an audio block.
@@ -176,4 +176,4 @@ private:
     int64_t framesSinceAnchor = 0;
 };
 
-} // namespace sampler
+} // namespace drumsynth

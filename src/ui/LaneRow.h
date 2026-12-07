@@ -20,15 +20,15 @@ public:
     void setSelected (bool selected);
     void setPlayheadStep (int step); // -1 hides the playhead
     void flash();                    // brief highlight, e.g. on MIDI note-on
-    void setSampleName (const juce::String& name);
+    void setSoundName (const juce::String& name);
 
     // The track's own name; empty means the default "Track N". Double-click
     // the name in the lane to edit it.
     juce::String getTrackName() const { return customName; }
     void setTrackName (const juce::String& name);
 
-    sampler::NoteValue getNoteValue() const { return noteValue; }
-    int getBars() const; // 1 or 2, or sampler::kCustomBars
+    drumsynth::NoteValue getNoteValue() const { return noteValue; }
+    int getBars() const; // 1 or 2, or drumsynth::kCustomBars
     int getNumSteps() const { return (int) steps.size(); }
     bool isStepOn (int step) const { return steps[(size_t) step]; }
     uint32_t getStepMask() const;
@@ -41,8 +41,8 @@ public:
     float getPan() const { return (float) panKnob.getValue(); }
 
     // Replaces the whole lane (used when opening a project).
-    void setState (sampler::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
-                   float volumeDb = sampler::kDefaultVolumeDb, float pan = 0.0f, bool soloed = false);
+    void setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
+                   float volumeDb = drumsynth::kDefaultVolumeDb, float pan = 0.0f, bool soloed = false);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -75,7 +75,7 @@ private:
     };
 
     void setNumSteps (int n);
-    void setNoteValue (sampler::NoteValue nv);
+    void setNoteValue (drumsynth::NoteValue nv);
     void setBars (int bars);
     void updateBarsBox();
     void patternChanged();
@@ -87,11 +87,11 @@ private:
     int playhead = -1;
     float flashAlpha = 0.0f;
 
-    sampler::NoteValue noteValue = sampler::NoteValue::sixteenth;
+    drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     std::vector<bool> steps;
 
     juce::String customName;
-    juce::Label nameLabel, sampleLabel;
+    juce::Label nameLabel, soundLabel;
     StepGrid grid { *this };
     juce::ComboBox noteValueBox, barsBox;
     juce::TextButton muteButton { "M" };

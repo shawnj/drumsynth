@@ -1,14 +1,13 @@
 // Minimal self-contained tests for the engine core (no test framework needed).
 
+#include "DrumSynth.h"
 #include "MidiMap.h"
 #include "PatternBars.h"
 #include "PatternLength.h"
 #include "Mixer.h"
 #include "Timing.h"
 #include "Sequencer.h"
-#include "TimeStretch.h"
 #include "TrackFx.h"
-#include "Voice.h"
 
 #include <vector>
 
@@ -17,7 +16,7 @@
 #include <cmath>
 #include <cstdio>
 
-using namespace sampler;
+using namespace drumsynth;
 
 static int failures = 0;
 
@@ -124,95 +123,6 @@ static void testMidiMap()
     CHECK (map.trackForNote (36, 10) == 0);
 }
 
-
-// A ramp source where sample i has value i, so output values show exactly
-// which source position was played.
-struct RampSource
-{
-    explicit RampSource (int length) : data ((size_t) length)
-    {
-        for (int i = 0; i < length; ++i)
-            data[(size_t) i] = (float) i;
-        channels[0] = data.data();
-    }
-    std::vector<float> data;
-    const float* channels[1] {};
-};
-
-static std::vector<float> renderMono (Voice& v, const RampSource& src, int frames, const Region& r)
-{
-    std::vector<float> l ((size_t) frames, 0.0f), rgt ((size_t) frames, 0.0f);
-    float* out[2] { l.data(), rgt.data() };
-    v.render (src.channels, 1, (int64_t) src.data.size(), out, 2, frames, r);
-    return l;
-}
-
-static void testRegionNormalise()
-{
-    auto r = normaliseRegion ({ -10.0, 5000.0, 900.0, 100.0, true }, 1000.0);
-    CHECK (near (r.start, 0.0));
-    CHECK (near (r.end, 1000.0));
-    CHECK (r.loopStart >= r.start && r.loopEnd <= r.end);
-    CHECK (r.loopEnd - r.loopStart >= kMinRegionFrames);
-
-    // End can never be before start.
-    r = normaliseRegion ({ 500.0, 200.0, 0.0, 0.0, false }, 1000.0);
-    CHECK (r.end - r.start >= kMinRegionFrames);
-}
-
-static void testOneShot()
-{
-    RampSource src (100);
-    Region r { 10.0, 20.0, 10.0, 20.0, false };
-    Voice v;
-    v.trigger (r, 1.0, 1.0f);
-    auto out = renderMono (v, src, 32, r);
-
-    CHECK (near (out[0], 10.0));
-    CHECK (near (out[9], 19.0));
-    CHECK (near (out[10], 0.0)); // stopped at end
-    CHECK (! v.isActive());
-}
-
-static void testLoop()
-{
-    RampSource src (100);
-    // Play 10..30, then loop 20..30.
-    Region r { 10.0, 40.0, 20.0, 30.0, true };
-    Voice v;
-    v.trigger (r, 1.0, 1.0f);
-    auto out = renderMono (v, src, 40, r);
-
-    CHECK (near (out[0], 10.0));
-    CHECK (near (out[19], 29.0));
-    CHECK (near (out[20], 20.0)); // wrapped to loop start
-    CHECK (near (out[30], 20.0)); // and again
-    CHECK (v.isActive());
-
-    // Stop fades out instead of cutting.
-    v.stop();
-    auto tail = renderMono (v, src, Voice::kFadeFrames + 8, r);
-    CHECK (tail[0] > 0.0f);
-    CHECK (near (tail[(size_t) Voice::kFadeFrames + 4], 0.0));
-    CHECK (! v.isActive());
-}
-
-static void testPlaybackRate()
-{
-    // A 48 kHz file on a 24 kHz device advances 2 source frames per output frame.
-    RampSource src (100);
-    Region r { 0.0, 100.0, 0.0, 100.0, false };
-    Voice v;
-    v.trigger (r, 2.0, 1.0f);
-    auto out = renderMono (v, src, 4, r);
-    CHECK (near (out[1], 2.0));
-    CHECK (near (out[3], 6.0));
-
-    // Half speed interpolates between frames.
-    v.trigger (r, 0.5, 1.0f);
-    out = renderMono (v, src, 4, r);
-    CHECK (near (out[1], 0.5));
-}
 
 // Runs the sequencer for totalFrames in blocks of blockSize and returns the
 // absolute frame of every event for one track.
@@ -374,78 +284,6 @@ static void testGainRampIsSmooth()
     CHECK (near (ramp.next().left, 0.0));
 }
 
-static void testVoiceAppliesMix()
-{
-    RampSource src (100);
-    Region r { 10.0, 90.0, 10.0, 90.0, false };
-
-    GainRamp mix;
-    mix.prepare (48000.0);
-    mix.setTarget (trackGains (-6.0f, -1.0f)); // -6 dB, hard left
-    mix.snap();
-
-    Voice v;
-    v.trigger (r, 1.0, 1.0f);
-    std::vector<float> l (8, 0.0f), rgt (8, 0.0f);
-    float* out[2] { l.data(), rgt.data() };
-    v.render (src.channels, 1, (int64_t) src.data.size(), out, 2, 8, r, &mix);
-
-    const double g = 0.501187 * std::sqrt (2.0);
-    CHECK (near (l[0], 10.0 * g, 1e-3));
-    CHECK (near (l[5], 15.0 * g, 1e-3));
-    CHECK (near (rgt[0], 0.0) && near (rgt[5], 0.0));
-
-    // Without a mix the voice plays at unity, as before.
-    Voice plain;
-    plain.trigger (r, 1.0, 1.0f);
-    std::vector<float> l2 (4, 0.0f), r2 (4, 0.0f);
-    float* out2[2] { l2.data(), r2.data() };
-    plain.render (src.channels, 1, (int64_t) src.data.size(), out2, 2, 4, r);
-    CHECK (near (l2[0], 10.0) && near (r2[0], 10.0));
-}
-
-static void testPitchMath()
-{
-    CHECK (near (pitchRatio (0.0f, 0.0f), 1.0));
-    CHECK (near (pitchRatio (12.0f, 0.0f), 2.0));
-    CHECK (near (pitchRatio (-12.0f, 0.0f), 0.5));
-    CHECK (near (pitchRatio (24.0f, 0.0f), 4.0));
-    CHECK (near (pitchRatio (7.0f, 0.0f), 1.4983070769, 1e-9));
-    CHECK (near (pitchRatio (0.0f, 100.0f), pitchRatio (1.0f, 0.0f)));
-    CHECK (near (pitchRatio (0.0f, -50.0f), std::pow (2.0, -0.5 / 12.0)));
-
-    // Clamps: whole semitones within +-24, cents within +-100, junk -> 0.
-    CHECK (near (clampSemitones (30.0f), 24.0));
-    CHECK (near (clampSemitones (-30.0f), -24.0));
-    CHECK (near (clampSemitones (2.4f), 2.0));
-    CHECK (near (clampSemitones (NAN), 0.0));
-    CHECK (near (clampCents (250.0f), 100.0));
-    CHECK (near (clampCents (INFINITY), 0.0));
-    CHECK (near (pitchRatio (100.0f, 1000.0f), pitchRatio (24.0f, 100.0f)));
-}
-
-static void testVoicePitchChangeWhilePlaying()
-{
-    RampSource src (200);
-    Region r { 0.0, 200.0, 0.0, 200.0, false };
-    Voice v;
-    v.trigger (r, 1.0, 1.0f);
-    auto out = renderMono (v, src, 4, r); // reads 0,1,2,3
-    CHECK (near (out[3], 3.0));
-
-    // An octave up: carries on from frame 4 at 2 frames per output frame.
-    v.setIncrement (2.0);
-    out = renderMono (v, src, 3, r);
-    CHECK (near (out[0], 4.0));
-    CHECK (near (out[1], 6.0));
-    CHECK (near (out[2], 8.0));
-
-    // Bad increments are ignored.
-    v.setIncrement (0.0);
-    out = renderMono (v, src, 1, r);
-    CHECK (near (out[0], 10.0));
-}
-
 static void testFilterClamps()
 {
     CHECK (near (clampCutoff (5.0f), kMinCutoffHz));
@@ -568,31 +406,6 @@ static void testFilterTypeCrossfade()
     CHECK (f.getType() == FilterType::highPass);
 }
 
-static void testVoiceAppliesFilter()
-{
-    // A constant (DC) sample through a high-pass dies away; through a low-pass it stays.
-    std::vector<float> dc (48000, 0.5f);
-    const float* channels[1] { dc.data() };
-    Region r { 0.0, 48000.0, 0.0, 48000.0, false };
-
-    auto renderWith = [&] (FilterType type)
-    {
-        TrackFilter filter;
-        filter.setParameters (type, 1000.0f, 0.0f);
-        filter.prepare (48000.0);
-        Voice v;
-        v.trigger (r, 1.0, 1.0f);
-        std::vector<float> l (4800, 0.0f), rgt (4800, 0.0f);
-        float* out[2] { l.data(), rgt.data() };
-        v.render (channels, 1, (int64_t) dc.size(), out, 2, 4800, r, nullptr, &filter);
-        return l.back();
-    };
-
-    CHECK (near (renderWith (FilterType::lowPass), 0.5, 1e-3));
-    CHECK (std::abs (renderWith (FilterType::highPass)) < 1e-3);
-    CHECK (near (renderWith (FilterType::off), 0.5, 1e-6));
-}
-
 static void testPatternBars()
 {
     // Steps for 1 and 2 bars at each note value.
@@ -698,102 +511,6 @@ static void testPatternBars()
     }
 }
 
-static void testStretchMath()
-{
-    // A 2-second loop at 48 kHz that lasts 4 beats is at 120 BPM.
-    const double sr = 48000.0, span = 2.0 * sr;
-    CHECK (near (originalBpm (span, sr, 4.0), 120.0));
-
-    // At 120 BPM it plays as is; at 60 BPM it lasts twice as long; at 240, half.
-    CHECK (near (stretchFactor (span, sr, 4.0, 120.0), 1.0));
-    CHECK (near (stretchFactor (span, sr, 4.0, 60.0), 2.0));
-    CHECK (near (stretchFactor (span, sr, 4.0, 240.0), 0.5));
-
-    // Pitching up an octave plays twice as fast, so it is stretched twice as much.
-    CHECK (near (stretchFactor (span, sr, 4.0, 120.0, 2.0), 2.0));
-
-    // Held at the limits.
-    CHECK (near (stretchFactor (span, sr, 64.0, 20.0), kMaxStretchFactor));
-    CHECK (near (stretchFactor (span, sr, 0.25, 300.0), kMinStretchFactor));
-
-    // Nonsense in, no stretch out.
-    CHECK (near (stretchFactor (0.0, sr, 4.0, 120.0), 1.0));
-
-    // The span is the loop in loop mode, Start to End otherwise.
-    Region r { 100.0, 1100.0, 300.0, 800.0, false };
-    CHECK (near (stretchSpanFrames (r), 1000.0));
-    r.loop = true;
-    CHECK (near (stretchSpanFrames (r), 500.0));
-
-    CHECK (near (clampStretchBeats (0.0), kMinStretchBeats));
-    CHECK (near (clampStretchBeats (1000.0), kMaxStretchBeats));
-}
-
-static void testStretchGuess()
-{
-    const double sr = 44100.0;
-    // 2 s at 120 BPM: 4 beats. At 70 BPM: 2 beats (60 BPM) beats 4 (120).
-    CHECK (near (guessStretchBeats (2.0 * sr, sr, 120.0), 4.0));
-    CHECK (near (guessStretchBeats (2.0 * sr, sr, 70.0), 2.0));
-    // A 92 BPM one-bar loop guessed at a 100 BPM project: 4 beats.
-    CHECK (near (guessStretchBeats (4.0 * 60.0 / 92.0 * sr, sr, 100.0), 4.0));
-    // A two-bar loop at 128 BPM in a 128 BPM project: 8 beats.
-    CHECK (near (guessStretchBeats (8.0 * 60.0 / 128.0 * sr, sr, 128.0), 8.0));
-}
-
-// Rising zero crossings per second, to measure pitch.
-static double frequencyOf (const std::vector<float>& x, double sr, size_t from, size_t to)
-{
-    int crossings = 0;
-    for (size_t i = from + 1; i < to; ++i)
-        if (x[i - 1] < 0.0f && x[i] >= 0.0f)
-            ++crossings;
-    return crossings * sr / (double) (to - from);
-}
-
-static double rms (const std::vector<float>& x, size_t from, size_t to)
-{
-    double sum = 0.0;
-    for (size_t i = from; i < to; ++i)
-        sum += (double) x[i] * x[i];
-    return std::sqrt (sum / (double) (to - from));
-}
-
-static void testTimeStretchKeepsPitch()
-{
-    const double sr = 48000.0, hz = 440.0;
-    const int length = 48000; // 1 s
-    std::vector<float> left ((size_t) length), right ((size_t) length);
-    for (int i = 0; i < length; ++i)
-    {
-        left[(size_t) i] = 0.5f * (float) std::sin (2.0 * M_PI * hz * i / sr);
-        right[(size_t) i] = 0.25f * (float) std::sin (2.0 * M_PI * hz * i / sr);
-    }
-    const float* in[] { left.data(), right.data() };
-
-    for (double factor : { 0.75, 1.5, 2.0 })
-    {
-        const auto out = timeStretch (in, 2, 0, length, factor, sr);
-        CHECK (out.size() == 2);
-        const auto expected = (size_t) std::llround (length * factor);
-        CHECK (out[0].size() == expected && out[1].size() == expected);
-
-        // Same pitch and level in the middle, whatever the length.
-        const size_t a = expected / 4, b = expected * 3 / 4;
-        CHECK (std::abs (frequencyOf (out[0], sr, a, b) - hz) < 5.0);
-        CHECK (std::abs (rms (out[0], a, b) - 0.5 / std::sqrt (2.0)) < 0.06);
-        CHECK (std::abs (rms (out[1], a, b) - 0.25 / std::sqrt (2.0)) < 0.03);
-    }
-
-    // Part of the input only, and a span shorter than the stretcher's window.
-    const auto part = timeStretch (in, 1, 1000, 2000, 1.5, sr);
-    CHECK (part.size() == 1 && part[0].size() == 3000);
-    const auto tiny = timeStretch (in, 1, 0, 64, 2.0, sr);
-    CHECK (tiny.size() == 1 && tiny[0].size() == 128);
-
-    CHECK (timeStretch (in, 2, 0, 0, 1.5, sr).empty());
-}
-
 static void testMuteAndSolo()
 {
     // No solo anywhere: only mute matters.
@@ -806,6 +523,278 @@ static void testMuteAndSolo()
     CHECK (! isTrackAudible (true, true, true));
 }
 
+// --- Drum synth engines ------------------------------------------------------
+
+static float peakOf (const std::vector<float>& v)
+{
+    float peak = 0.0f;
+    for (float x : v)
+        peak = std::max (peak, std::abs (x));
+    return peak;
+}
+
+static bool allFinite (const std::vector<float>& v)
+{
+    return std::all_of (v.begin(), v.end(), [] (float x) { return std::isfinite (x); });
+}
+
+static void testEngineSpecs()
+{
+    for (int e = 0; e < kNumEngines; ++e)
+    {
+        const auto type = static_cast<EngineType> (e);
+        const auto& spec = engineSpec (type);
+        CHECK (spec.type == type);
+        CHECK (spec.numParams >= 1 && spec.numParams <= kMaxParams);
+        CHECK (engineFromId (spec.id) == type);
+
+        const auto defaults = defaultParams (type);
+        for (int i = 0; i < spec.numParams; ++i)
+        {
+            const auto& p = spec.params[(size_t) i];
+            CHECK (p.min < p.max);
+            CHECK (p.def >= p.min && p.def <= p.max);
+            CHECK (defaults[(size_t) i] == p.def);
+            CHECK (paramIndex (type, p.id) == i);
+            if (p.logScale)
+                CHECK (p.min > 0.0f);
+        }
+        // Unused slots stay at zero.
+        for (int i = spec.numParams; i < kMaxParams; ++i)
+            CHECK (defaults[(size_t) i] == 0.0f);
+    }
+
+    CHECK (toEngineType (99) == EngineType::kick);
+    CHECK (toEngineType (5) == EngineType::cowbell);
+    CHECK (engineFromId ("nope", EngineType::clap) == EngineType::clap);
+    CHECK (paramIndex (EngineType::kick, "nope") == -1);
+}
+
+static void testParamClamps()
+{
+    const int tune = paramIndex (EngineType::kick, "tune");
+    CHECK (clampParam (EngineType::kick, tune, 1.0e6f) == 150.0f);
+    CHECK (clampParam (EngineType::kick, tune, -5.0f) == 30.0f);
+    CHECK (clampParam (EngineType::kick, tune, std::nanf ("")) == 50.0f);
+    CHECK (clampParam (EngineType::kick, 99, 3.0f) == 0.0f);
+
+    const int claps = paramIndex (EngineType::clap, "claps");
+    CHECK (clampParam (EngineType::clap, claps, 2.4f) == 2.0f);
+    CHECK (clampParam (EngineType::clap, claps, 2.6f) == 3.0f);
+}
+
+static void testDefaultKit()
+{
+    CHECK (defaultTrackSound (0).engine == EngineType::kick);
+    CHECK (defaultTrackSound (1).engine == EngineType::snare);
+    CHECK (defaultTrackSound (2).engine == EngineType::hat);
+    CHECK (defaultTrackSound (3).engine == EngineType::hat);
+    CHECK (defaultTrackSound (4).engine == EngineType::tom);
+    CHECK (defaultTrackSound (5).engine == EngineType::clap);
+
+    // Track 4 is an open hat: same engine as track 3, longer decay.
+    const int decay = paramIndex (EngineType::hat, "decay");
+    CHECK (defaultTrackSound (3).params[(size_t) decay] > defaultTrackSound (2).params[(size_t) decay] * 4.0f);
+}
+
+static void testEveryEngineSounds()
+{
+    // Defaults and both extremes of every knob: audible, finite, not too
+    // loud, and the hit ends by itself.
+    for (int e = 0; e < kNumEngines; ++e)
+    {
+        const auto type = static_cast<EngineType> (e);
+        const auto& spec = engineSpec (type);
+
+        ParamValues lo {}, hi {};
+        for (int i = 0; i < spec.numParams; ++i)
+        {
+            lo[(size_t) i] = spec.params[(size_t) i].min;
+            hi[(size_t) i] = spec.params[(size_t) i].max;
+        }
+
+        for (const auto& values : { defaultParams (type), lo, hi })
+        {
+            const auto hit = renderHit (type, values, 48000.0, 8.0);
+            const float peak = peakOf (hit);
+            if (! (allFinite (hit) && peak > 0.05f && peak < 1.5f && hit.size() < (size_t) (48000 * 5)))
+                std::printf ("  %s: peak %.3f, %.2f s\n", spec.name, (double) peak, (double) hit.size() / 48000.0);
+            CHECK (allFinite (hit));
+            CHECK (peak > 0.05f);
+            CHECK (peak < 1.5f);
+            CHECK (hit.size() < (size_t) (48000 * 5));
+        }
+    }
+}
+
+static void testHitsAreRepeatable()
+{
+    for (int e = 0; e < kNumEngines; ++e)
+    {
+        const auto type = static_cast<EngineType> (e);
+        CHECK (renderHit (type, defaultParams (type), 44100.0) == renderHit (type, defaultParams (type), 44100.0));
+    }
+}
+
+static void testDecayLengthensHits()
+{
+    for (int e = 0; e < kNumEngines; ++e)
+    {
+        const auto type = static_cast<EngineType> (e);
+        int index = paramIndex (type, "decay");
+        if (index < 0)
+            index = paramIndex (type, "noiseDecay"); // snare
+        CHECK (index >= 0);
+
+        auto shortHit = defaultParams (type), longHit = defaultParams (type);
+        shortHit[(size_t) index] = engineSpec (type).params[(size_t) index].min;
+        longHit[(size_t) index] = engineSpec (type).params[(size_t) index].max;
+        CHECK (renderHit (type, longHit, 48000.0, 8.0).size() > 3 * renderHit (type, shortHit, 48000.0, 8.0).size());
+    }
+}
+
+// Frequency from upward zero crossings in [from, to).
+static double measuredHz (const std::vector<float>& v, size_t from, size_t to, double sampleRate)
+{
+    int crossings = 0;
+    size_t first = 0, last = 0;
+    for (size_t i = from + 1; i < to && i < v.size(); ++i)
+        if (v[i - 1] < 0.0f && v[i] >= 0.0f)
+        {
+            if (crossings == 0)
+                first = i;
+            last = i;
+            ++crossings;
+        }
+    return crossings > 1 ? (double) (crossings - 1) * sampleRate / (double) (last - first) : 0.0;
+}
+
+static void testKickAndTomSettleOnTune()
+{
+    for (auto type : { EngineType::kick, EngineType::tom })
+    {
+        auto params = defaultParams (type);
+        params[(size_t) paramIndex (type, "tune")] = 80.0f;
+        params[(size_t) paramIndex (type, "decay")] = 2.0f;
+        params[(size_t) paramIndex (type, "sweep")] = 24.0f;
+        params[(size_t) paramIndex (type, "sweepTime")] = 10.0f;
+        params[(size_t) paramIndex (type, "drive")] = 0.0f;
+        if (type == EngineType::kick)
+            params[(size_t) paramIndex (type, "click")] = 0.0f;
+        else
+            params[(size_t) paramIndex (type, "noise")] = 0.0f;
+
+        const auto hit = renderHit (type, params, 48000.0);
+        const double hz = measuredHz (hit, 24000, 48000, 48000.0);
+        CHECK (near (hz, 80.0, 1.5));
+
+        // It starts higher, by the sweep.
+        CHECK (measuredHz (hit, 0, 1440, 48000.0) > hz * 1.2);
+    }
+}
+
+static void testVelocityScalesLevel()
+{
+    CHECK (near (velocityGain (1.0f), 1.0));
+    CHECK (near (velocityGain (0.0f), 0.0));
+    CHECK (velocityGain (0.25f) > 0.1f);
+
+    for (int e = 0; e < kNumEngines; ++e)
+    {
+        const auto type = static_cast<EngineType> (e);
+        const auto loud = renderHit (type, defaultParams (type), 48000.0, 3.0, 1.0f);
+        const auto soft = renderHit (type, defaultParams (type), 48000.0, 3.0, 0.5f);
+        CHECK (near (peakOf (soft), peakOf (loud) * velocityGain (0.5f), 1e-4));
+    }
+}
+
+static void testVoiceStopFades()
+{
+    DrumVoice v;
+    v.prepare (48000.0);
+    v.trigger (EngineType::kick, defaultParams (EngineType::kick), 1.0f);
+    for (int i = 0; i < 2000; ++i)
+        v.next();
+    CHECK (v.isActive());
+
+    v.stop();
+    float previous = std::abs (v.next());
+    int frames = 1;
+    while (v.isActive() && frames < 1000)
+    {
+        const float now = std::abs (v.next());
+        CHECK (now <= previous + 0.05f); // fading, no jumps
+        previous = now;
+        ++frames;
+    }
+    CHECK (! v.isActive());
+    CHECK (frames <= DrumVoice::kFadeFrames + 2);
+}
+
+static void testTrackRetriggerDoesNotClick()
+{
+    DrumTrack track;
+    track.prepare (48000.0);
+    track.trigger (EngineType::kick, defaultParams (EngineType::kick), 1.0f);
+
+    std::vector<float> l (4000, 0.0f), r (4000, 0.0f);
+    float* out[2] { l.data(), r.data() };
+    track.render (out, 2, 2000);
+    CHECK (track.getFramesPlayed() == 2000);
+
+    // Retrigger in the middle of the hit: the old one fades out under the new one.
+    auto params = defaultParams (EngineType::kick);
+    params[(size_t) paramIndex (EngineType::kick, "click")] = 0.0f;
+    track.trigger (EngineType::kick, params, 1.0f);
+    float* rest[2] { l.data() + 2000, r.data() + 2000 };
+    track.render (rest, 2, 2000);
+    CHECK (track.getFramesPlayed() == 2000);
+
+    float biggestJump = 0.0f;
+    for (size_t i = 1990; i < 2200; ++i)
+        biggestJump = std::max (biggestJump, std::abs (l[i] - l[i - 1]));
+    CHECK (biggestJump < 0.15f);
+
+    track.kill();
+    CHECK (! track.isActive());
+    CHECK (track.getFramesPlayed() == -1);
+}
+
+static void testTrackAppliesMixAndFilter()
+{
+    const auto params = defaultParams (EngineType::snare);
+    const auto mono = renderHit (EngineType::snare, params, 48000.0);
+
+    GainRamp mix;
+    mix.prepare (48000.0);
+    mix.setTarget (trackGains (-6.0f, -1.0f)); // -6 dB, hard left
+    mix.snap();
+
+    DrumTrack track;
+    track.prepare (48000.0);
+    track.trigger (EngineType::snare, params, 1.0f);
+    std::vector<float> l (256, 0.0f), r (256, 0.0f);
+    float* out[2] { l.data(), r.data() };
+    track.render (out, 2, 256, &mix);
+
+    const double g = 0.501187 * std::sqrt (2.0);
+    CHECK (near (l[100], mono[100] * g, 1e-4));
+    CHECK (near (r[100], 0.0));
+
+    // A low-pass at 100 Hz takes most of the snare's wires away.
+    auto energy = [] (const std::vector<float>& v) { double e = 0.0; for (float x : v) e += (double) x * x; return e; };
+    TrackFilter filter;
+    filter.setParameters (FilterType::lowPass, 100.0f, 0.0f);
+    filter.prepare (48000.0);
+    DrumTrack filtered;
+    filtered.prepare (48000.0);
+    filtered.trigger (EngineType::snare, params, 1.0f);
+    std::vector<float> fl (mono.size(), 0.0f), fr (mono.size(), 0.0f);
+    float* fout[2] { fl.data(), fr.data() };
+    filtered.render (fout, 2, (int) mono.size(), nullptr, &filter);
+    CHECK (energy (fl) < energy (mono) * 0.25);
+}
+
 int main()
 {
     testStepLengths();
@@ -814,28 +803,28 @@ int main()
     testMidiMap();
     testPatternCycle();
     testPatternBars();
-    testRegionNormalise();
-    testOneShot();
-    testLoop();
-    testPlaybackRate();
     testSequencerTiming();
     testSequencerBlockSizeIndependent();
     testSequencerPolymeter();
     testSequencerMuteAndStop();
     testVolumeAndPanLaws();
     testMuteAndSolo();
+    testEngineSpecs();
+    testParamClamps();
+    testDefaultKit();
+    testEveryEngineSounds();
+    testHitsAreRepeatable();
+    testDecayLengthensHits();
+    testKickAndTomSettleOnTune();
+    testVelocityScalesLevel();
+    testVoiceStopFades();
+    testTrackRetriggerDoesNotClick();
+    testTrackAppliesMixAndFilter();
     testGainRampIsSmooth();
-    testVoiceAppliesMix();
-    testPitchMath();
-    testVoicePitchChangeWhilePlaying();
     testFilterClamps();
     testFilterResponses();
     testFilterSmoothing();
     testFilterTypeCrossfade();
-    testVoiceAppliesFilter();
-    testStretchMath();
-    testStretchGuess();
-    testTimeStretchKeepsPitch();
 
     if (failures == 0)
         std::printf ("All core tests passed\n");

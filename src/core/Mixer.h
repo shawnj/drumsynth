@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace sampler
+namespace drumsynth
 {
 
 // Per-track volume and pan. Plain C++ so it can be unit tested.
@@ -117,4 +117,4 @@ private:
     int rampFrames = 882;
 };
 
-} // namespace sampler
+} // namespace drumsynth

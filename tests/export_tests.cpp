@@ -1,4 +1,5 @@
-// Tests for the offline pattern exporter (needs JUCE for the engine and file writers).
+// Tests for the offline pattern exporter and the synth engine (needs JUCE for
+// the file writers).
 
 #include "engine/PatternExporter.h"
 
@@ -22,28 +23,34 @@ static bool near (double a, double b, double eps = 1e-4) { return std::abs (a - 
 constexpr double rate = 48000.0;  // at 120 BPM a sixteenth is exactly 6000 frames
 constexpr int sixteenth = 6000;
 
-// A mono sample of `length` frames, all at `value`.
-static std::shared_ptr<const SampleData> makeSample (int length, float value = 1.0f, double sampleRate = rate)
+using drumsynth::EngineType;
+
+// A short closed hat (about 3200 frames, well inside a sixteenth).
+static drumsynth::TrackSound closedHat()
 {
-    auto s = std::make_shared<SampleData>();
-    s->buffer.setSize (1, length);
-    for (int i = 0; i < length; ++i)
-        s->buffer.setSample (0, i, value);
-    s->sampleRate = sampleRate;
-    return s;
+    return { EngineType::hat, drumsynth::defaultParams (EngineType::hat) };
 }
 
-static exporter::Track makeTrack (std::shared_ptr<const SampleData> sample, uint32_t mask, int steps,
-                                  sampler::NoteValue nv = sampler::NoteValue::sixteenth)
+static drumsynth::TrackSound withParam (drumsynth::TrackSound sound, const char* id, float value)
+{
+    sound.params[(size_t) drumsynth::paramIndex (sound.engine, id)] = value;
+    return sound;
+}
+
+static exporter::Track makeTrack (drumsynth::TrackSound sound, uint32_t mask, int steps,
+                                  drumsynth::NoteValue nv = drumsynth::NoteValue::sixteenth)
 {
     exporter::Track t;
-    const double len = (double) sample->getLength();
-    t.sample = std::move (sample);
-    t.region = { 0.0, len, 0.0, len, false };
+    t.sound = sound;
     t.stepMask = mask;
     t.numSteps = steps;
     t.noteValue = nv;
     return t;
+}
+
+static std::vector<float> hitOf (const drumsynth::TrackSound& sound)
+{
+    return drumsynth::renderHit (sound.engine, sound.params, rate, 10.0);
 }
 
 static bool silent (const juce::AudioBuffer<float>& b, int start, int end)
@@ -66,9 +73,12 @@ static int firstSound (const juce::AudioBuffer<float>& b, int from)
 
 static void testHitsLandOnTheGrid()
 {
+    const auto hat = hitOf (closedHat());
+    CHECK (hat.size() > 1000 && hat.size() < 4000);
+
     exporter::Pattern p;
     p.bpm = 120.0;
-    p.tracks[0] = makeTrack (makeSample (64), 0b00010001u, 8); // steps 1 and 5 of 8 sixteenths
+    p.tracks[0] = makeTrack (closedHat(), 0b00010001u, 8); // steps 1 and 5 of 8 sixteenths
 
     exporter::Options o;
     o.sampleRate = rate;
@@ -79,74 +89,98 @@ static void testHitsLandOnTheGrid()
     CHECK (b.getNumChannels() == 2);
     CHECK (b.getNumSamples() == 8 * sixteenth);
     CHECK (firstSound (b, 0) == 0);
-    CHECK (near (b.getSample (0, 10), 1.0) && near (b.getSample (1, 10), 1.0)); // unity at centre
-    CHECK (silent (b, 64, 4 * sixteenth));
-    CHECK (firstSound (b, 64) == 4 * sixteenth);
-    CHECK (silent (b, 4 * sixteenth + 64, b.getNumSamples()));
+    CHECK (silent (b, (int) hat.size(), 4 * sixteenth));
+    CHECK (firstSound (b, (int) hat.size()) == 4 * sixteenth);
+    CHECK (silent (b, 4 * sixteenth + (int) hat.size(), b.getNumSamples()));
+}
+
+static void testExportMatchesTheSynth()
+{
+    // Each track of the default kit, exported at centre and 0 dB, is exactly
+    // one hit of its engine: export plays the same voices as the app.
+    for (int t = 0; t < drumsynth::kNumTracks; ++t)
+    {
+        const auto sound = drumsynth::defaultTrackSound (t);
+        const auto hit = hitOf (sound);
+
+        exporter::Pattern p;
+        p.tracks[(size_t) t] = makeTrack (sound, 1u, 32); // one hit in two bars
+        const auto b = exporter::renderToBuffer (p, rate, 32 * sixteenth);
+
+        float worst = 0.0f;
+        for (size_t i = 0; i < hit.size() && i < (size_t) b.getNumSamples(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                worst = juce::jmax (worst, std::abs (b.getSample (ch, (int) i) - hit[i]));
+        CHECK (worst < 1.0e-5f);
+        CHECK (silent (b, (int) hit.size(), b.getNumSamples()));
+    }
 }
 
 static void testMixSettingsApply()
 {
+    const auto snare = drumsynth::defaultTrackSound (1);
+    const auto hit = hitOf (snare);
+
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (64), 1u, 16);
+    p.tracks[0] = makeTrack (snare, 1u, 16);
     p.tracks[0].volumeDb = -6.0f;
     p.tracks[0].pan = -1.0f; // hard left
 
     auto b = exporter::renderToBuffer (p, rate, 16 * sixteenth);
-    const auto expectedLeft = sampler::trackGains (-6.0f, -1.0f).left;
-    CHECK (near (b.getSample (0, 10), expectedLeft, 1e-3));
-    CHECK (std::abs (b.getSample (1, 10)) < 1e-4f);
+    const auto expectedLeft = drumsynth::trackGains (-6.0f, -1.0f).left;
+    CHECK (near (b.getSample (0, 100), expectedLeft * hit[100], 1e-4));
+    CHECK (std::abs (b.getSample (1, 100)) < 1e-4f);
 
     // Muted lanes are left out.
     p.tracks[0].muted = true;
     b = exporter::renderToBuffer (p, rate, 16 * sixteenth);
     CHECK (silent (b, 0, b.getNumSamples()));
 
-    // Pitch +12 plays the sample at double speed: 64 frames become 32.
-    p.tracks[0] = makeTrack (makeSample (64), 1u, 16);
-    p.tracks[0].pitchSemitones = 12.0f;
-    b = exporter::renderToBuffer (p, rate, 16 * sixteenth);
-    CHECK (firstSound (b, 0) == 0);
-    CHECK (firstSound (b, 33) == -1);
-
-    // A low-pass filter changes the sound.
-    p.tracks[0] = makeTrack (makeSample (4000, 0.5f), 1u, 16);
+    // A low-pass filter takes the snare's wires away.
+    auto energy = [] (const juce::AudioBuffer<float>& buffer)
+    {
+        double e = 0.0;
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            e += (double) buffer.getSample (0, i) * buffer.getSample (0, i);
+        return e;
+    };
+    p.tracks[0] = makeTrack (snare, 1u, 16);
     const auto dry = exporter::renderToBuffer (p, rate, 16 * sixteenth);
-    p.tracks[0].filterType = sampler::FilterType::lowPass;
+    p.tracks[0].filterType = drumsynth::FilterType::lowPass;
     p.tracks[0].filterCutoff = 100.0f;
     const auto wet = exporter::renderToBuffer (p, rate, 16 * sixteenth);
-    CHECK (std::abs (wet.getSample (0, 5) - dry.getSample (0, 5)) > 0.1f);
+    CHECK (energy (wet) < energy (dry) * 0.25);
 
-    // Samples at another rate are resampled to the export rate.
-    p.tracks[0] = makeTrack (makeSample (2400, 1.0f, 24000.0), 1u, 16);
+    // The engine's own settings apply: a longer decay rings longer.
+    p.tracks[0] = makeTrack (withParam (closedHat(), "decay", 0.5f), 1u, 16);
     b = exporter::renderToBuffer (p, rate, 16 * sixteenth);
-    CHECK (firstSound (b, 4790) == 4790);
-    CHECK (firstSound (b, 4802) == -1);
+    CHECK (firstSound (b, 4 * sixteenth) == 4 * sixteenth);
 }
 
 static void testCycleAndBars()
 {
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (64), 1u, 16);                              // 16 sixteenths
-    p.tracks[1] = makeTrack (makeSample (64), 1u, 3, sampler::NoteValue::quarter);  // 12 sixteenths
+    p.tracks[0] = makeTrack (closedHat(), 1u, 16);                                  // 16 sixteenths
+    p.tracks[1] = makeTrack (closedHat(), 1u, 3, drumsynth::NoteValue::quarter);    // 12 sixteenths
     exporter::Options o;
     CHECK (exporter::lengthInSixteenths (p, o) == 48);
 
-    // A muted or empty lane does not stretch the cycle.
-    p.tracks[2] = makeTrack (makeSample (64), 1u, 5, sampler::NoteValue::eighth);
+    // A muted lane, or one with no steps, does not stretch the cycle.
+    p.tracks[2] = makeTrack (closedHat(), 1u, 5, drumsynth::NoteValue::eighth);
     p.tracks[2].muted = true;
     p.tracks[3].numSteps = 7;
     CHECK (exporter::lengthInSixteenths (p, o) == 48);
 
     // Every lane hits again at the start of the second cycle.
     const auto b = exporter::renderToBuffer (p, rate, 2 * 48 * sixteenth);
-    CHECK (firstSound (b, 12 * sixteenth + 100) == 16 * sixteenth); // lane 1 again (12 is lane 2's second hit)
-    CHECK (near (b.getSample (0, 48 * sixteenth + 10), 2.0, 1e-3)); // both lanes together
+    CHECK (firstSound (b, 12 * sixteenth + 4000) == 16 * sixteenth); // lane 1 again (12 is lane 2's second hit)
+    CHECK (silent (b, 36 * sixteenth + 4000, 48 * sixteenth));        // lane 2's last hit of the cycle is at 36
+    CHECK (firstSound (b, 36 * sixteenth + 4000) == 48 * sixteenth);  // both lanes start again together
 
     o.bars = 3;
     CHECK (exporter::lengthInSixteenths (p, o) == 48);
     o.bars = 999;
-    CHECK (exporter::lengthInSixteenths (p, o) == sampler::kMaxExportSixteenths);
+    CHECK (exporter::lengthInSixteenths (p, o) == drumsynth::kMaxExportSixteenths);
 
     // Nothing sounding: one bar.
     exporter::Pattern empty;
@@ -162,10 +196,10 @@ static void testCycleAndBars()
 static void testStemsSumToMix()
 {
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (3000, 0.3f), 0b0101u, 4);
-    p.tracks[4] = makeTrack (makeSample (2000, 0.2f), 0b0110u, 4);
+    p.tracks[0] = makeTrack (drumsynth::defaultTrackSound (0), 0b0101u, 4);
+    p.tracks[4] = makeTrack (drumsynth::defaultTrackSound (4), 0b0110u, 4);
     p.tracks[4].pan = 0.5f;
-    p.tracks[5] = makeTrack (makeSample (9000, 0.1f), 0b1111u, 4, sampler::NoteValue::eighth);
+    p.tracks[5] = makeTrack (drumsynth::defaultTrackSound (5), 0b1111u, 4, drumsynth::NoteValue::eighth);
     p.tracks[5].volumeDb = 3.0f;
 
     const int len = 16 * sixteenth;
@@ -186,17 +220,14 @@ static void testStemsSumToMix()
         for (int i = 0; i < len; ++i)
             worst = juce::jmax (worst, std::abs (sum.getSample (ch, i) - mix.getSample (ch, i)));
     CHECK (worst < 1.0e-5f);
-
-    // Tracks 5 and 6 really play.
-    CHECK (! silent (exporter::renderToBuffer (p, rate, len, false, 5), 0, len));
 }
 
 static void testSoloApplies()
 {
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (64), 1u, 16);      // hits at step 1
-    p.tracks[1] = makeTrack (makeSample (64), 0b10000u, 16); // hits at step 5
-    p.tracks[2] = makeTrack (makeSample (64), 1u, 3, sampler::NoteValue::quarter);
+    p.tracks[0] = makeTrack (closedHat(), 1u, 16);      // hits at step 1
+    p.tracks[1] = makeTrack (closedHat(), 0b10000u, 16); // hits at step 5
+    p.tracks[2] = makeTrack (closedHat(), 1u, 3, drumsynth::NoteValue::quarter);
     const int len = 16 * sixteenth;
 
     // Solo track 2: track 1 is left out of the mix.
@@ -222,37 +253,35 @@ static void testSoloApplies()
 
 static void testRingOut()
 {
+    const auto openHat = drumsynth::defaultTrackSound (3);
+    const auto hitLength = (int) hitOf (openHat).size();
+    CHECK (hitLength > 20000);
+
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (20000), 0b1000u, 4); // last step of 4, rings past the end
+    p.tracks[0] = makeTrack (openHat, 0b1000u, 4); // last step of 4, rings past the end
     const int len = 4 * sixteenth;
 
     const auto tight = exporter::renderToBuffer (p, rate, len, false);
     CHECK (tight.getNumSamples() == len);
 
     const auto rung = exporter::renderToBuffer (p, rate, len, true);
-    CHECK (rung.getNumSamples() >= 3 * sixteenth + 20000);
-    CHECK (rung.getNumSamples() < 3 * sixteenth + 20000 + 600);
-    CHECK (silent (rung, 3 * sixteenth + 20000, rung.getNumSamples()));
-
-    // A loop stops with a short fade instead of ringing for ever.
-    p.tracks[0].region.loop = true;
-    const auto looped = exporter::renderToBuffer (p, rate, len, true);
-    CHECK (looped.getNumSamples() > len);
-    CHECK (looped.getNumSamples() < len + 2000);
+    CHECK (rung.getNumSamples() >= 3 * sixteenth + hitLength);
+    CHECK (rung.getNumSamples() < 3 * sixteenth + hitLength + 600);
+    CHECK (silent (rung, 3 * sixteenth + hitLength, rung.getNumSamples()));
 }
 
 static void testWritesFiles()
 {
     const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                         .getChildFile ("sampler-export-test-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+                         .getChildFile ("drumsynth-export-test-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
     dir.createDirectory();
 
     exporter::Pattern p;
-    p.tracks[0] = makeTrack (makeSample (64), 1u, 16);
+    p.tracks[0] = makeTrack (closedHat(), 1u, 16);
     p.tracks[0].name = "Kick";
-    p.tracks[1] = makeTrack (makeSample (64), 0b10u, 16);
+    p.tracks[1] = makeTrack (closedHat(), 0b10u, 16);
     p.tracks[1].name = "Sn/are"; // not a legal file name character
-    p.tracks[2] = makeTrack (makeSample (64), 0u, 16); // no steps: no stem
+    p.tracks[2] = makeTrack (closedHat(), 0u, 16); // no steps: no stem
     p.tracks[2].name = "Unused";
 
     juce::AudioFormatManager formats;
@@ -272,7 +301,7 @@ static void testWritesFiles()
         CHECK (r.files[0] == dir.getChildFile ("Beat.wav"));
         CHECK (r.files[1].getFileName() == "Beat - 1 Kick.wav");
         CHECK (r.files[2].getFileName().startsWith ("Beat - 2 Sn"));
-        CHECK (near (r.peak, 1.0, 1e-3));
+        CHECK (r.peak > 0.2f && r.peak < 1.0f);
         CHECK (! r.clipped (o));
 
         for (const auto& f : r.files)
@@ -323,8 +352,9 @@ static void testWritesFiles()
     {
         // Loud enough to clip in an integer format, but not in 32-bit float.
         exporter::Pattern loud;
-        loud.tracks[0] = makeTrack (makeSample (64), 1u, 16);
-        loud.tracks[1] = makeTrack (makeSample (64), 1u, 16);
+        loud.tracks[0] = makeTrack (drumsynth::defaultTrackSound (0), 1u, 16);
+        loud.tracks[1] = makeTrack (drumsynth::defaultTrackSound (0), 1u, 16);
+        loud.tracks[0].volumeDb = loud.tracks[1].volumeDb = drumsynth::kMaxVolumeDb;
         exporter::Options o;
         exporter::Result r;
         CHECK (exporter::exportPattern (loud, o, dir.getChildFile ("Loud"), r).isEmpty());
@@ -352,67 +382,12 @@ static void testWritesFiles()
     dir.deleteRecursively();
 }
 
-// A mono sine sample of `length` frames.
-static std::shared_ptr<const SampleData> makeSine (int length, double hz = 440.0)
-{
-    auto s = std::make_shared<SampleData>();
-    s->buffer.setSize (1, length);
-    for (int i = 0; i < length; ++i)
-        s->buffer.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / rate));
-    s->sampleRate = rate;
-    return s;
-}
-
-// Index just past the last frame louder than `threshold`.
-static int soundEnd (const juce::AudioBuffer<float>& b, float threshold = 0.05f)
-{
-    for (int i = b.getNumSamples(); --i >= 0;)
-        if (std::abs (b.getSample (0, i)) > threshold)
-            return i + 1;
-    return 0;
-}
-
-static void testStretchToBpm()
-{
-    // One beat at 100 BPM (0.6 s), played once at 120 BPM.
-    exporter::Pattern p;
-    p.bpm = 120.0;
-    p.tracks[0] = makeTrack (makeSine (28800), 1u, 32); // 2 bars: no retrigger inside the render
-    const int frames = 48000;
-
-    // Off: it plays its own length.
-    auto b = exporter::renderToBuffer (p, rate, frames);
-    CHECK (std::abs (soundEnd (b) - 28800) < 200);
-
-    // On, 1 beat: it lasts one beat at 120 BPM, 0.5 s.
-    p.tracks[0].stretchOn = true;
-    p.tracks[0].stretchBeats = 1.0;
-    b = exporter::renderToBuffer (p, rate, frames);
-    CHECK (std::abs (soundEnd (b) - 24000) < 600);
-
-    // 2 beats: 1 s.
-    p.tracks[0].stretchBeats = 2.0;
-    b = exporter::renderToBuffer (p, rate, frames + 4000);
-    CHECK (std::abs (soundEnd (b) - 48000) < 600);
-
-    // Pitch up an octave still lasts the set beats.
-    p.tracks[0].stretchBeats = 1.0;
-    p.tracks[0].pitchSemitones = 12.0f;
-    b = exporter::renderToBuffer (p, rate, frames);
-    CHECK (std::abs (soundEnd (b) - 24000) < 600);
-
-    // Stems stretch too.
-    p.tracks[0].pitchSemitones = 0.0f;
-    b = exporter::renderToBuffer (p, rate, frames, false, 0);
-    CHECK (std::abs (soundEnd (b) - 24000) < 600);
-}
-
 static void testSilencingCutsRingingSound()
 {
     // Muting or soloing another lane cuts a sound that is already playing
     // straight away, rather than letting it ring to its end.
-    SamplerEngine engine;
-    engine.setSample (0, makeSample (48000)); // one second
+    SynthEngine engine;
+    engine.setSound (0, withParam (closedHat(), "decay", 2.0f));
     engine.prepare (rate);
     engine.trigger (0, 1.0f);
 
@@ -426,12 +401,14 @@ static void testSilencingCutsRingingSound()
     out.clear();
     renderBlock (0);
     CHECK (! silent (out, 0, 512));
+    CHECK (engine.getFramesPlayed (0) == 512);
 
     engine.setSilenced (0, true);
     renderBlock (512);
     CHECK (silent (out, 512 + 200, 1024)); // faded out within a few ms
     renderBlock (1024);
     CHECK (silent (out, 1024, 1536));
+    CHECK (engine.getFramesPlayed (0) == -1);
 
     // While silenced, a new hit (e.g. a MIDI pad) still plays.
     engine.trigger (0, 1.0f);
@@ -439,58 +416,51 @@ static void testSilencingCutsRingingSound()
     CHECK (! silent (out, 1536, 2048));
 }
 
-static void testLiveStretchWorker()
+static void testEngineSettings()
 {
-    // The app's engine stretches on its worker thread and plays the original
-    // until the stretched copy is ready.
-    SamplerEngine engine;
-    engine.setSample (0, makeSine (28800));
-    engine.setTempo (120.0);
-    CHECK (! engine.isStretchOn (0));
-    CHECK (! engine.isStretchReady (0));
+    SynthEngine engine;
 
-    engine.setStretch (0, true, 1.0);
-    CHECK (engine.isStretchOn (0));
-    for (int i = 0; i < 500 && ! engine.isStretchReady (0); ++i)
-        juce::Thread::sleep (10);
-    CHECK (engine.isStretchReady (0));
-
-    engine.prepare (rate);
-    engine.trigger (0, 1.0f);
-    juce::AudioBuffer<float> out (2, 48000);
-    out.clear();
-    for (int done = 0; done < out.getNumSamples(); done += 512)
+    // A new engine starts with the default kit.
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
     {
-        const int n = juce::jmin (512, out.getNumSamples() - done);
-        float* ptrs[] { out.getWritePointer (0, done), out.getWritePointer (1, done) };
-        engine.render (ptrs, 2, n);
+        CHECK (engine.getSound (i).engine == drumsynth::defaultTrackSound (i).engine);
+        CHECK (engine.getSound (i).params == drumsynth::defaultTrackSound (i).params);
     }
-    CHECK (std::abs (soundEnd (out) - 24000) < 600);
 
-    // A tempo change makes a new copy.
-    engine.setTempo (60.0);
-    CHECK (! engine.isStretchReady (0));
-    for (int i = 0; i < 500 && ! engine.isStretchReady (0); ++i)
-        juce::Thread::sleep (10);
-    CHECK (engine.isStretchReady (0));
+    // Changing engine loads that engine's defaults.
+    engine.setEngine (2, EngineType::cowbell);
+    CHECK (engine.getEngine (2) == EngineType::cowbell);
+    CHECK (engine.getSound (2).params == drumsynth::defaultParams (EngineType::cowbell));
 
-    // Loading a sample turns it off.
-    engine.setSample (0, makeSine (1000));
-    CHECK (! engine.isStretchOn (0));
+    // Parameters are clamped to their range.
+    const int tune = drumsynth::paramIndex (EngineType::cowbell, "tune");
+    engine.setParam (2, tune, 1.0e9f);
+    CHECK (juce::approximatelyEqual (engine.getParam (2, tune), 1200.0f));
+    engine.setParam (2, tune, 700.0f);
+    CHECK (juce::approximatelyEqual (engine.getParam (2, tune), 700.0f));
+
+    // A new hit uses the settings as they are when it starts.
+    engine.prepare (rate);
+    engine.trigger (2, 1.0f);
+    juce::AudioBuffer<float> out (2, 512);
+    out.clear();
+    engine.render (out.getArrayOfWritePointers(), 2, 512);
+    const auto expected = drumsynth::renderHit (EngineType::cowbell, engine.getSound (2).params, rate);
+    CHECK (near (out.getSample (0, 300), expected[300], 1e-5));
 }
 
 int main()
 {
     testHitsLandOnTheGrid();
+    testExportMatchesTheSynth();
     testMixSettingsApply();
     testCycleAndBars();
     testStemsSumToMix();
     testSoloApplies();
     testRingOut();
     testWritesFiles();
-    testStretchToBpm();
-    testLiveStretchWorker();
     testSilencingCutsRingingSound();
+    testEngineSettings();
 
     if (failures == 0)
         std::printf ("All export tests passed\n");

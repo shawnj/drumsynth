@@ -6,8 +6,8 @@ constexpr double sampleRates[] { 44100.0, 48000.0, 88200.0, 96000.0 };
 
 juce::String barsText (int64_t sixteenths)
 {
-    const auto bars = (double) sixteenths / (double) sampler::kSixteenthsPerBar;
-    const auto text = sixteenths % sampler::kSixteenthsPerBar == 0 ? juce::String ((int) bars) : juce::String (bars, 2);
+    const auto bars = (double) sixteenths / (double) drumsynth::kSixteenthsPerBar;
+    const auto text = sixteenths % drumsynth::kSixteenthsPerBar == 0 ? juce::String ((int) bars) : juce::String (bars, 2);
     return text + (juce::approximatelyEqual (bars, 1.0) ? " bar" : " bars");
 }
 } // namespace
@@ -42,7 +42,7 @@ ExportComponent::ExportComponent (const exporter::Options& initial, std::functio
     cycleButton.onClick = [this] { updateSummary(); };
     barsButton.onClick = [this] { updateSummary(); };
 
-    barsSlider.setRange (1, sampler::kMaxExportBars, 1);
+    barsSlider.setRange (1, drumsynth::kMaxExportBars, 1);
     barsSlider.setValue (initial.bars > 0 ? initial.bars : 4, juce::dontSendNotification);
     barsSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 44, 24);
     barsSlider.onValueChange = [this]
@@ -94,7 +94,7 @@ exporter::Options ExportComponent::getOptions() const
     o.format = formatBox.getSelectedId() == 2 ? exporter::Format::aiff : exporter::Format::wav;
     o.bitDepth = juce::jmax (16, bitDepthBox.getSelectedId());
     o.sampleRate = sampleRates[(size_t) juce::jlimit (0, (int) std::size (sampleRates) - 1, sampleRateBox.getSelectedId() - 1)];
-    o.bars = barsButton.getToggleState() ? sampler::clampExportBars ((int) barsSlider.getValue()) : 0;
+    o.bars = barsButton.getToggleState() ? drumsynth::clampExportBars ((int) barsSlider.getValue()) : 0;
     o.stems = stemsButton.getToggleState();
     o.ringOut = ringOutButton.getToggleState();
     return o;
@@ -109,7 +109,7 @@ void ExportComponent::updateSummary()
     const auto options = getOptions();
 
     int sounding = 0;
-    for (int i = 0; i < sampler::kNumTracks; ++i)
+    for (int i = 0; i < drumsynth::kNumTracks; ++i)
         sounding += pattern.sounds (i) ? 1 : 0;
 
     const auto cycle = pattern.cycle();
@@ -117,7 +117,7 @@ void ExportComponent::updateSummary()
 
     if (sounding == 0)
     {
-        summary.setText ("Nothing plays yet: give a lane a sample and some steps, and make sure it is not muted (or left out by solo).",
+        summary.setText ("Nothing plays yet: turn on some steps in a lane, and make sure it is not muted (or left out by solo).",
                          juce::dontSendNotification);
         exportButton.setEnabled (false);
         return;

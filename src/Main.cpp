@@ -2,7 +2,7 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
-class SamplerApplication final : public juce::JUCEApplication
+class DrumSynthApplication final : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return JUCE_APPLICATION_NAME_STRING; }
@@ -31,7 +31,7 @@ private:
     {
         if (mainWindow != nullptr)
             if (auto* content = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
-                content->loadFilesIntoTracks (files);
+                content->openFiles (files);
     }
 
     class MainWindow final : public juce::DocumentWindow
@@ -63,4 +63,4 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
 };
 
-START_JUCE_APPLICATION (SamplerApplication)
+START_JUCE_APPLICATION (DrumSynthApplication)

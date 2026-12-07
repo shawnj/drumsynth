@@ -1,3 +1,3 @@
-add_executable(sampler_tests core_tests.cpp)
-target_link_libraries(sampler_tests PRIVATE sampler_core)
-add_test(NAME core_tests COMMAND sampler_tests)
+add_executable(drumsynth_tests core_tests.cpp)
+target_link_libraries(drumsynth_tests PRIVATE drumsynth_core)
+add_test(NAME core_tests COMMAND drumsynth_tests)

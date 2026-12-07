@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace sampler
+namespace drumsynth
 {
 
 // Note value of one step in a lane. The enum value is the denominator
@@ -61,4 +61,4 @@ constexpr double clampBpm (double bpm) noexcept
     return bpm < kMinBpm ? kMinBpm : (bpm > kMaxBpm ? kMaxBpm : bpm);
 }
 
-} // namespace sampler
+} // namespace drumsynth
