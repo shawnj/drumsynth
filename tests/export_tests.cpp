@@ -94,6 +94,29 @@ static void testHitsLandOnTheGrid()
     CHECK (silent (b, 4 * sixteenth + (int) hat.size(), b.getNumSamples()));
 }
 
+static void testSwingApplies()
+{
+    // Steps 1 and 2 of 8 sixteenths at 75% swing: step 2 moves half a
+    // sixteenth later. Swing never moves a hit past the end of the cycle.
+    const auto hat = hitOf (closedHat());
+
+    exporter::Pattern p;
+    p.bpm = 120.0;
+    p.tracks[0] = makeTrack (closedHat(), 0b10000011u, 8);
+    p.tracks[0].swing = 75.0;
+
+    exporter::Options o;
+    o.sampleRate = rate;
+    CHECK (exporter::lengthInFrames (p, o) == 8 * sixteenth);
+
+    const auto b = exporter::renderToBuffer (p, rate, exporter::lengthInFrames (p, o));
+    CHECK (firstSound (b, 0) == 0);
+    CHECK (silent (b, (int) hat.size(), sixteenth + sixteenth / 2));
+    CHECK (firstSound (b, (int) hat.size()) == sixteenth + sixteenth / 2);
+    // Step 8 (odd) also swings: it starts half a step late, still inside the cycle.
+    CHECK (firstSound (b, sixteenth + sixteenth / 2 + (int) hat.size()) == 7 * sixteenth + sixteenth / 2);
+}
+
 static void testExportMatchesTheSynth()
 {
     // Each track of the default kit, exported at centre and 0 dB, is exactly
@@ -550,6 +573,7 @@ int main()
     testSendsAndCrush();
     testLongBlocksMatchShortOnes();
     testHitsLandOnTheGrid();
+    testSwingApplies();
     testExportMatchesTheSynth();
     testMixSettingsApply();
     testCycleAndBars();

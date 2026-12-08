@@ -9,7 +9,7 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 - 6 tracks, each with one of 11 synth engines: Kick, Snare, Hi-hat, Tom, Clap, Cowbell, Rimshot, Clave, Shaker, FM perc or 808 sub. A new project starts as a kit: kick, snare, closed hat, open hat, tom and clap.
 - A sound editor per track with the engine's knobs, a filter (low-pass, high-pass or band-pass with cutoff and resonance), a bitcrusher (bit depth and sample rate), sends to the shared reverb and delay, and a picture of one hit that follows playback
 - A shared reverb (Room, Hall, Plate, Spring or Gated, with size, tone and level) and a tempo-synced delay (note length, feedback, tone, level) that every track can send to
-- A drum player with one lane per track. Each lane has its own note value (1/4, 1/8 or 1/16), length (1 or 2 bars, or any step count from 1 to 32), volume, pan, mute and solo.
+- A drum player with one lane per track. Each lane has its own note value (1/4, 1/8 or 1/16), length (1 or 2 bars, or any step count from 1 to 32), swing, volume, pan, mute and solo.
 - MIDI input: notes 36 to 41 (C1 to F1) trigger Tracks 1 to 6 by default, with velocity. You can change the mapping in Settings.
 - Export the pattern to WAV or AIFF, with optional stems per track
 - A Settings window for the audio output device, sample rate, buffer size and MIDI input devices
@@ -42,7 +42,8 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 | --- | --- | --- |
 | v0.1 | App shell from Sampler, six synth engines, sound editor, sequencer, mixer, MIDI, projects, export, CI | Done |
 | v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | Done |
-| v0.3 | Reverb types: Room, Hall, Plate, Spring, Gated | In review |
+| v0.3 | Reverb types: Room, Hall, Plate, Spring, Gated | Done |
+| v0.4 | Swing knob on each lane | In review |
 
 Ideas for later versions:
 
@@ -56,9 +57,10 @@ Ideas for later versions:
 - **Choose a sound:** select a track tab (or click a lane), pick an **Engine**, and turn its knobs. Hover over a knob to see its value; double-click it to go back to the default. **Reset** sets every knob of the engine back to its default.
 - **Hear it:** click **Preview**, click the picture of the hit, or play the track's MIDI note (36 to 41 by default).
 - **Program a beat:** click steps in a lane to turn them on, or drag across steps to paint several. Set each lane's note value (4ths, 8ths, 16ths) and length, then press **Play**. Lanes with different lengths cycle independently, so a 3-step lane against a 16-step lane gives a polyrhythm. **M** mutes a lane and **S** solos it.
+- **Swing:** each lane has a **Swing** knob from 50% (straight) to 75%. It delays every second step at the lane's own note value, so a 16ths lane swings by sixteenths and an 8ths lane by eighths. 66% is a triplet feel. Lanes swing independently, so the hats can swing while the kick stays straight. Double-click the knob to go back to straight. Swing is saved in the project and applies to export. Projects saved before there was a knob open straight.
 - **Mix:** each lane has volume and pan knobs. The filter, bitcrusher and reverb/delay sends are in the sound editor, and the shared reverb and delay are in the strip below it.
 - **Rename a track:** double-click its name in the lane.
-- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.drumsynth` file (by default in `~/Music/DrumSynth/Projects`). Projects from v0.1 open as they were, with the new effects off; v0.1 cannot open projects saved by v0.2. It saves every track's engine and knobs, filter, bitcrusher, reverb and delay sends, the shared reverb and delay settings, lane patterns, note values, step counts, volume, pan, mute, solo, names and BPM. The last project reopens when you start the app. You can also drop a `.drumsynth` file onto the window.
+- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.drumsynth` file (by default in `~/Music/DrumSynth/Projects`). Projects from v0.1 open as they were, with the new effects off; v0.1 cannot open projects saved by v0.2. It saves every track's engine and knobs, filter, bitcrusher, reverb and delay sends, the shared reverb and delay settings, lane patterns, note values, step counts, swing, volume, pan, mute, solo, names and BPM. The last project reopens when you start the app. You can also drop a `.drumsynth` file onto the window.
 - **Export:** click **Export** to render the pattern (one full cycle of all lanes, or a set number of bars) to WAV or AIFF, with optional stems.
 - **Play/Stop:** press Space.
 - **Tempo:** change the BPM at any time; lanes stay in sync.

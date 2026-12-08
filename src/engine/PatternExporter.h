@@ -34,6 +34,7 @@ struct Track
     drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     int numSteps = 16;
     uint32_t stepMask = 0;
+    double swing = drumsynth::kStraightSwing;
     bool muted = false;
     bool soloed = false;
     juce::String name; // shown name, used for stem file names

@@ -173,6 +173,89 @@ static void testSequencerBlockSizeIndependent()
         CHECK (std::abs (h1[i] - h2[i]) <= 1);
 }
 
+static void testSequencerSwing()
+{
+    // 120 BPM at 48 kHz, 16ths (6000 frames) at 75% swing: the second step of
+    // each pair moves half a step later, the first stays on the grid.
+    Sequencer seq;
+    seq.setPattern (0, 0xFFFFu, 16, NoteValue::sixteenth);
+    seq.setSwing (0, 75.0);
+    seq.setBpm (120.0);
+    seq.setPlaying (true);
+
+    auto hits = runSequencer (seq, 0, 48000.0, 48000, 500);
+    CHECK (hits.size() == 8);
+    for (size_t i = 0; i < hits.size(); ++i)
+        CHECK (hits[i] == (int64_t) i * 6000 + (i % 2 == 1 ? 3000 : 0));
+
+    // 50% is straight; values outside 50..75 are clamped.
+    CHECK (near (clampSwing (40.0), 50.0));
+    CHECK (near (clampSwing (90.0), 75.0));
+    CHECK (near (swungStepBeat (3, 0.25, 50.0), 0.75));
+    CHECK (near (swungStepBeat (3, 0.5, 66.0), 1.5 + 0.16));
+    CHECK (near (swungStepBeat (2, 0.5, 66.0), 1.0));
+
+    // Swing follows the lane's note value: an 8ths lane swings by eighths.
+    Sequencer eighths;
+    eighths.setPattern (2, 0xFFu, 8, NoteValue::eighth);
+    eighths.setSwing (2, 60.0);
+    eighths.setBpm (120.0);
+    eighths.setPlaying (true);
+    auto e = runSequencer (eighths, 2, 48000.0, 48000, 250);
+    CHECK (e.size() == 4);
+    if (e.size() == 4)
+    {
+        CHECK (e[0] == 0);
+        CHECK (e[1] == 12000 + 2400); // 10% of a 24000-frame pair
+        CHECK (e[2] == 24000);
+        CHECK (e[3] == 36000 + 2400);
+    }
+
+    // Each lane swings on its own: a straight lane next to a swung one is unchanged.
+    Sequencer two;
+    two.setPattern (0, 0xFFFFu, 16, NoteValue::sixteenth);
+    two.setPattern (1, 0xFFFFu, 16, NoteValue::sixteenth);
+    two.setSwing (1, 70.0);
+    two.setBpm (120.0);
+    two.setPlaying (true);
+    StepEvent events[64];
+    std::vector<int64_t> a, b;
+    for (int64_t pos = 0; pos < 48000; pos += 480)
+    {
+        const int n = two.advance (48000.0, 480, events, 64);
+        for (int i = 0; i < n; ++i)
+            (events[i].track == 0 ? a : b).push_back (pos + events[i].offset);
+    }
+    CHECK (a.size() == 8 && b.size() == 8);
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+    {
+        CHECK (a[i] == (int64_t) i * 6000);
+        CHECK (std::abs (b[i] - ((int64_t) i * 6000 + (i % 2 == 1 ? 2400 : 0))) <= 1);
+    }
+
+    // Block size does not matter with swing either, even when a swung step
+    // falls in the block after its straight position.
+    Sequencer s1, s2;
+    for (auto* s : { &s1, &s2 })
+    {
+        s->setPattern (3, 0b1011u, 4, NoteValue::eighth);
+        s->setSwing (3, 67.0);
+        s->setBpm (133.0);
+        s->setPlaying (true);
+    }
+    auto h1 = runSequencer (s1, 3, 44100.0, 44100 * 4, 64);
+    auto h2 = runSequencer (s2, 3, 44100.0, 44100 * 4, 4096);
+    CHECK (! h1.empty() && h1.size() == h2.size());
+    for (size_t i = 0; i < h1.size() && i < h2.size(); ++i)
+        CHECK (std::abs (h1[i] - h2[i]) <= 1);
+
+    // The playhead moves to a swung step when it sounds, not before.
+    CHECK (seq.stepAt (0, 0.25) == 0);   // straight position of step 1: still step 0
+    CHECK (seq.stepAt (0, 0.375) == 1);  // swung step 1 starts at 0.375 beats
+    CHECK (seq.stepAt (0, 0.5) == 2);
+    CHECK (near (seq.getSwing (0), 75.0));
+}
+
 static void testSequencerPolymeter()
 {
     // 4ths lane with 4 steps and 16ths lane with 16 steps line up on every bar.
@@ -1185,6 +1268,7 @@ int main()
     testSequencerTiming();
     testSequencerBlockSizeIndependent();
     testSequencerPolymeter();
+    testSequencerSwing();
     testSequencerMuteAndStop();
     testVolumeAndPanLaws();
     testMuteAndSolo();

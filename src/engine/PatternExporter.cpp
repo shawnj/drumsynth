@@ -99,6 +99,7 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
         engine.setSends (i, t.reverbSend, t.delaySend);
 
         sequencer.setPattern (i, t.stepMask, t.numSteps, t.noteValue);
+        sequencer.setSwing (i, t.swing);
         sequencer.setMuted (i, ! pattern.audible (i) || (onlyTrack >= 0 && onlyTrack != i));
     }
 
