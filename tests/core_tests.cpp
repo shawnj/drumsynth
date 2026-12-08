@@ -1060,6 +1060,89 @@ static void testReverbTail()
     CHECK (l != r);
 }
 
+static void testReverbTypes()
+{
+    constexpr double sr = 48000.0;
+    CHECK (toReverbType (99) == ReverbType::hall);
+    CHECK (reverbTypeFromId ("nope") == ReverbType::hall);
+    CHECK (SendFxSettings {}.reverbType == ReverbType::hall);
+    SendFxSettings wild;
+    wild.reverbType = static_cast<ReverbType> (-3);
+    CHECK (clampSendFx (wild).reverbType == ReverbType::hall);
+
+    // An impulse through each type: finite, about the same loudness, and it ends.
+    // Returns the tail length in frames; fills energy in the first 0.3 s.
+    auto run = [sr] (ReverbType type, float size, double& earlyRms)
+    {
+        Reverb reverb;
+        reverb.prepare (sr);
+        reverb.setParameters (type, size, 0.6f);
+        CHECK (reverb.getType() == type);
+
+        std::vector<float> l (480, 0.0f), r (480, 0.0f);
+        l[0] = r[0] = 1.0f;
+        int frames = 0;
+        double energy = 0.0;
+        bool finite = true;
+        while ((frames == 0 || reverb.isActive()) && frames < (int) (sr * 30.0))
+        {
+            reverb.process (l.data(), r.data(), 480);
+            for (size_t i = 0; i < l.size(); ++i)
+            {
+                finite = finite && std::isfinite (l[i]) && std::isfinite (r[i]);
+                if (frames < (int) (sr * 0.3))
+                    energy += (double) l[i] * l[i] + (double) r[i] * r[i];
+            }
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            frames += 480;
+        }
+        CHECK (finite);
+        earlyRms = std::sqrt (energy / (sr * 0.6));
+        return frames;
+    };
+
+    double hallRms = 0.0;
+    const int hall = run (ReverbType::hall, 0.6f, hallRms);
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        double rms = 0.0;
+        const int len = run (static_cast<ReverbType> (t), 0.6f, rms);
+        if (! (rms > hallRms * 0.35 && rms < hallRms * 2.8))
+            std::printf ("  %s: rms %.5f against hall %.5f\n", reverbTypeSpec (static_cast<ReverbType> (t)).name, rms, hallRms);
+        CHECK (rms > hallRms * 0.35 && rms < hallRms * 2.8);
+        CHECK (len < (int) (sr * 30.0));
+    }
+
+    double unused = 0.0;
+    // Room is shorter than Hall.
+    CHECK (run (ReverbType::room, 0.6f, unused) < hall / 2);
+
+    // Gated: the tail stops soon after the hold time, which Size sets.
+    const int gateShort = run (ReverbType::gated, 0.0f, unused);
+    const int gateLong = run (ReverbType::gated, 1.0f, unused);
+    CHECK (gateShort < (int) (sr * (kMinGateSeconds + 0.15)));
+    CHECK (gateLong > (int) (sr * kMaxGateSeconds));
+    CHECK (gateLong < (int) (sr * (kMaxGateSeconds + 0.15)));
+
+    // Changing type while a tail rings fades it out rather than jumping.
+    Reverb reverb;
+    reverb.prepare (sr);
+    reverb.setParameters (ReverbType::hall, 0.8f, 0.6f);
+    std::vector<float> l (4800, 0.0f), r (4800, 0.0f);
+    l[0] = r[0] = 1.0f;
+    reverb.process (l.data(), r.data(), 4800);
+    std::fill (l.begin(), l.end(), 0.0f);
+    std::fill (r.begin(), r.end(), 0.0f);
+    reverb.setParameters (ReverbType::plate, 0.8f, 0.6f);
+    reverb.process (l.data(), r.data(), 4800);
+    float biggestJump = 0.0f;
+    for (size_t i = 1; i < l.size(); ++i)
+        biggestJump = std::max (biggestJump, std::abs (l[i] - l[i - 1]));
+    CHECK (biggestJump < 0.05f);
+    CHECK (reverb.getType() == ReverbType::plate);
+}
+
 static void testTrackSends()
 {
     const auto params = defaultParams (EngineType::snare);
@@ -1126,6 +1209,7 @@ int main()
     testDelaySync();
     testDelayEchoes();
     testReverbTail();
+    testReverbTypes();
     testTrackSends();
 
     if (failures == 0)

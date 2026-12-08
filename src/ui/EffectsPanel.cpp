@@ -16,7 +16,7 @@ EffectsPanel::EffectsPanel()
     const float defaultValues[] { defaults.reverbSize, defaults.reverbTone, defaults.reverbLevel,
                                   defaults.delayFeedback, defaults.delayTone, defaults.delayLevel };
     const char* const tooltips[] {
-        "Reverb size: how long the reverb rings",
+        "Reverb size: how long the reverb rings (for Gated, how long the gate stays open)",
         "Reverb tone: dark to bright",
         "Reverb level: how loud the reverb returns",
         "Delay feedback: how many echoes",
@@ -42,6 +42,13 @@ EffectsPanel::EffectsPanel()
         addAndMakeVisible (knob);
     }
 
+    for (int i = 0; i < drumsynth::kNumReverbTypes; ++i)
+        reverbTypeBox.addItem (drumsynth::reverbTypeSpec ((drumsynth::ReverbType) i).name, i + 1);
+    reverbTypeBox.setSelectedId (1 + (int) defaults.reverbType, juce::dontSendNotification);
+    reverbTypeBox.onChange = [this] { changed(); updateTypeTooltip(); };
+    addAndMakeVisible (reverbTypeBox);
+    updateTypeTooltip();
+
     for (int i = 0; i < drumsynth::kNumDelaySyncs; ++i)
         delayTimeBox.addItem (drumsynth::delaySyncSpec ((drumsynth::DelaySync) i).name, i + 1);
     delayTimeBox.setSelectedId (1 + (int) defaults.delayTime, juce::dontSendNotification);
@@ -63,6 +70,7 @@ EffectsPanel::EffectsPanel()
     for (auto& label : captions)
         styleCaption (label);
     styleCaption (delayTimeCaption);
+    styleCaption (reverbTypeCaption);
 
     for (auto [title, colour] : { std::pair { &reverbTitle, reverbColour }, std::pair { &delayTitle, delayColour } })
     {
@@ -80,6 +88,7 @@ EffectsPanel::EffectsPanel()
 drumsynth::SendFxSettings EffectsPanel::getSettings() const
 {
     drumsynth::SendFxSettings s;
+    s.reverbType = drumsynth::toReverbType (reverbTypeBox.getSelectedId() - 1);
     s.reverbSize = (float) knobs[reverbSize].getValue();
     s.reverbTone = (float) knobs[reverbTone].getValue();
     s.reverbLevel = (float) knobs[reverbLevel].getValue();
@@ -93,6 +102,8 @@ drumsynth::SendFxSettings EffectsPanel::getSettings() const
 void EffectsPanel::setSettings (const drumsynth::SendFxSettings& settings)
 {
     const auto s = drumsynth::clampSendFx (settings);
+    reverbTypeBox.setSelectedId (1 + (int) s.reverbType, juce::dontSendNotification);
+    updateTypeTooltip();
     knobs[reverbSize].setValue (s.reverbSize, juce::dontSendNotification);
     knobs[reverbTone].setValue (s.reverbTone, juce::dontSendNotification);
     knobs[reverbLevel].setValue (s.reverbLevel, juce::dontSendNotification);
@@ -101,6 +112,12 @@ void EffectsPanel::setSettings (const drumsynth::SendFxSettings& settings)
     knobs[delayTone].setValue (s.delayTone, juce::dontSendNotification);
     knobs[delayLevel].setValue (s.delayLevel, juce::dontSendNotification);
     updateKnobCaptions();
+}
+
+void EffectsPanel::updateTypeTooltip()
+{
+    const auto& spec = drumsynth::reverbTypeSpec (drumsynth::toReverbType (reverbTypeBox.getSelectedId() - 1));
+    reverbTypeBox.setTooltip (juce::String ("Reverb type. ") + spec.name + ": " + spec.tooltip);
 }
 
 void EffectsPanel::changed()
@@ -143,6 +160,12 @@ void EffectsPanel::resized()
     };
 
     reverbTitle.setBounds (area.removeFromLeft (64));
+    {
+        auto column = area.removeFromLeft (100);
+        reverbTypeCaption.setBounds (column.removeFromBottom (11));
+        reverbTypeBox.setBounds (column.withSizeKeepingCentre (92, 24));
+    }
+    area.removeFromLeft (8);
     for (int i : { reverbSize, reverbTone, reverbLevel })
         knobColumn (i);
 

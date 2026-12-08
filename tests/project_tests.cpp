@@ -243,6 +243,7 @@ static void testNewSoundsAndEffects()
     state.tracks[1].reverbSend = 0.4f;
     state.tracks[2].delaySend = 0.7f;
 
+    state.effects.reverbType = drumsynth::ReverbType::gated;
     state.effects.reverbSize = 0.9f;
     state.effects.reverbTone = 0.2f;
     state.effects.reverbLevel = 0.5f;
@@ -257,6 +258,7 @@ static void testNewSoundsAndEffects()
     CHECK (json.contains ("\"version\": 2"));
     CHECK (json.contains ("\"engine\": \"sub\""));
     CHECK (json.contains ("\"time\": \"1/16d\""));
+    CHECK (json.contains ("\"type\": \"gated\""));
 
     ProjectState back;
     CHECK (project::load (file, back).isEmpty());
@@ -306,6 +308,7 @@ static void testVersionOneFilesStillLoad()
         CHECK (juce::exactlyEqual (t.delaySend, 0.0f));
     }
     CHECK (state.effects == drumsynth::SendFxSettings {});
+    CHECK (state.effects.reverbType == drumsynth::ReverbType::hall);
 
     // Bad values in a newer file are repaired.
     const auto odd = scratch.getChildFile ("odd.drumsynth");

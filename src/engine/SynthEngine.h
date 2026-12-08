@@ -131,7 +131,7 @@ private:
     drumsynth::GainRamp reverbReturn, delayReturn;         // audio thread only
 
     std::atomic<float> reverbSize, reverbTone, reverbLevel, delayFeedback, delayTone, delayLevel;
-    std::atomic<int> delayTime;
+    std::atomic<int> delayTime, reverbType;
     std::atomic<double> currentBpm { 120.0 };
     std::atomic<bool> effectsSounding { false };
 

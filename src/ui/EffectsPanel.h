@@ -32,12 +32,14 @@ private:
     enum KnobId { reverbSize, reverbTone, reverbLevel, delayFeedback, delayTone, delayLevel, numKnobs };
 
     void changed();
+    void updateTypeTooltip();
     void updateKnobCaptions (const juce::Component* leaving = nullptr);
 
     KnobLook knobLook; // declared before the knobs so it outlives them
     std::array<juce::Slider, numKnobs> knobs;
     std::array<juce::Label, numKnobs> captions;
-    juce::ComboBox delayTimeBox;
+    juce::ComboBox reverbTypeBox, delayTimeBox;
+    juce::Label reverbTypeCaption { {}, "Type" };
     juce::Label delayTimeCaption { {}, "Time" };
     juce::Label reverbTitle { {}, "Reverb" }, delayTitle { {}, "Delay" };
 
