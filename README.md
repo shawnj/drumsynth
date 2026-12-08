@@ -8,7 +8,7 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 
 - 6 tracks, each with one of 11 synth engines: Kick, Snare, Hi-hat, Tom, Clap, Cowbell, Rimshot, Clave, Shaker, FM perc or 808 sub. A new project starts as a kit: kick, snare, closed hat, open hat, tom and clap.
 - A sound editor per track with the engine's knobs, a filter (low-pass, high-pass or band-pass with cutoff and resonance), a bitcrusher (bit depth and sample rate), sends to the shared reverb and delay, and a picture of one hit that follows playback
-- A shared reverb (size, tone, level) and a tempo-synced delay (note length, feedback, tone, level) that every track can send to
+- A shared reverb (Room, Hall, Plate, Spring or Gated, with size, tone and level) and a tempo-synced delay (note length, feedback, tone, level) that every track can send to
 - A drum player with one lane per track. Each lane has its own note value (1/4, 1/8 or 1/16), length (1 or 2 bars, or any step count from 1 to 32), volume, pan, mute and solo.
 - MIDI input: notes 36 to 41 (C1 to F1) trigger Tracks 1 to 6 by default, with velocity. You can change the mapping in Settings.
 - Export the pattern to WAV or AIFF, with optional stems per track
@@ -33,14 +33,16 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 ### Effects
 
 - **Bitcrusher (per track):** **Bits** lowers the bit depth and **Rate** resamples the sound to a lower rate. Both are off at the top of their range (16 bits, 48 kHz). It comes before the track's filter.
-- **Reverb and delay (shared):** each track has a **Reverb** and a **Delay** send knob in the sound editor. Sends are post-fader, so they follow the track's volume, pan and mute. The strip under the sound editor sets the shared reverb (Size, Tone, Level) and delay (Time as a note length from 1/32 to 1/2, Feedback, Tone, Level). The delay follows the tempo.
+- **Reverb and delay (shared):** each track has a **Reverb** and a **Delay** send knob in the sound editor. Sends are post-fader, so they follow the track's volume, pan and mute. The strip under the sound editor sets the shared reverb (Type, Size, Tone, Level) and delay (Time as a note length from 1/32 to 1/2, Feedback, Tone, Level). The delay follows the tempo.
+- **Reverb types:** Room (small and tight), Hall (large and smooth; the reverb from v0.2), Plate (bright and dense), Spring (twangy, band-limited, with the chirp of a spring tank) and Gated (a big reverb cut off after a hold time, the 80s snare sound; Size sets how long the gate stays open). Projects saved before there was a choice open with Hall.
 
 ### Status
 
 | Version | Scope | State |
 | --- | --- | --- |
 | v0.1 | App shell from Sampler, six synth engines, sound editor, sequencer, mixer, MIDI, projects, export, CI | Done |
-| v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | In review |
+| v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | Done |
+| v0.3 | Reverb types: Room, Hall, Plate, Spring, Gated | In review |
 
 Ideas for later versions:
 

@@ -93,10 +93,69 @@ inline float clampUnit (float v, float fallback) noexcept
     return std::isfinite (v) ? std::clamp (v, 0.0f, 1.0f) : fallback;
 }
 
-// The settings shared by the whole project. Every value but the delay time
-// is 0..1.
+// The kinds of reverb. Stored in projects by id (see reverbTypeSpec), not by
+// number, but keep the numbers stable anyway. Hall is the reverb DrumSynth
+// 0.2 had, so projects saved before there was a choice load as Hall.
+enum class ReverbType : int
+{
+    room = 0,
+    hall,
+    plate,
+    spring,
+    gated
+};
+
+constexpr int kNumReverbTypes = 5;
+
+struct ReverbTypeSpec
+{
+    ReverbType type;
+    const char* id;    // stored in projects; never rename
+    const char* name;  // menu text
+    const char* tooltip;
+    double combScale;  // length of the comb delays against Hall's
+    double feedbackMin, feedbackMax; // comb feedback across the Size knob
+    double dampScale;  // high-frequency loss in the tail against Hall's
+    double diffusion;  // allpass feedback: higher is denser
+    double inputGain;  // so every type comes out at about the same loudness
+    bool spring;       // add the spring's dispersion (the "boing") and band-limit it
+    bool gated;        // cut the tail off after a hold time set by Size
+};
+
+inline const ReverbTypeSpec& reverbTypeSpec (ReverbType type) noexcept
+{
+    static const std::array<ReverbTypeSpec, kNumReverbTypes> specs {{
+        { ReverbType::room, "room", "Room", "A small, tight room", 0.45, 0.55, 0.86, 1.0, 0.5, 0.030, false, false },
+        { ReverbType::hall, "hall", "Hall", "A large, smooth hall", 1.0, 0.70, 0.98, 1.0, 0.5, 0.0225, false, false },
+        { ReverbType::plate, "plate", "Plate", "A bright, dense plate", 0.75, 0.74, 0.96, 0.4, 0.7, 0.020, false, false },
+        { ReverbType::spring, "spring", "Spring", "A twangy spring tank", 0.32, 0.90, 0.985, 0.3, 0.6, 0.022, true, false },
+        { ReverbType::gated, "gated", "Gated", "A big reverb cut short: the 80s snare. Size sets how long it stays open", 0.7, 0.90, 0.90, 0.6, 0.6, 0.026, false, true },
+    }};
+    const int i = static_cast<int> (type);
+    return specs[static_cast<std::size_t> (i >= 0 && i < kNumReverbTypes ? i : static_cast<int> (ReverbType::hall))];
+}
+
+inline ReverbType toReverbType (int value) noexcept
+{
+    return value >= 0 && value < kNumReverbTypes ? static_cast<ReverbType> (value) : ReverbType::hall;
+}
+
+inline ReverbType reverbTypeFromId (const char* id, ReverbType fallback = ReverbType::hall) noexcept
+{
+    for (int i = 0; i < kNumReverbTypes; ++i)
+        if (std::strcmp (reverbTypeSpec (static_cast<ReverbType> (i)).id, id) == 0)
+            return static_cast<ReverbType> (i);
+    return fallback;
+}
+
+// Gated reverb: how long the gate stays open after the last sound, across Size.
+constexpr double kMinGateSeconds = 0.08, kMaxGateSeconds = 0.6;
+
+// The settings shared by the whole project. Every value but the reverb type
+// and delay time is 0..1.
 struct SendFxSettings
 {
+    ReverbType reverbType = ReverbType::hall;
     float reverbSize = 0.6f;    // room size (decay length)
     float reverbTone = 0.6f;    // 0 dark .. 1 bright
     float reverbLevel = 0.8f;   // return level
@@ -111,6 +170,7 @@ struct SendFxSettings
 inline SendFxSettings clampSendFx (SendFxSettings s) noexcept
 {
     const SendFxSettings d;
+    s.reverbType = toReverbType (static_cast<int> (s.reverbType));
     s.reverbSize = clampUnit (s.reverbSize, d.reverbSize);
     s.reverbTone = clampUnit (s.reverbTone, d.reverbTone);
     s.reverbLevel = clampUnit (s.reverbLevel, d.reverbLevel);
@@ -161,55 +221,59 @@ struct Smoothed
 
 // A Schroeder/Moorer reverb in the Freeverb layout: eight damped comb filters
 // in parallel, then four allpasses in series, per side. The right side's
-// delays are a little longer, for width. Takes a stereo bus and replaces it
-// with the wet signal (no dry).
+// delays are a little longer, for width. The type (see ReverbTypeSpec) sets
+// the comb lengths, how long and bright the tail is and how dense; Spring adds
+// a chain of allpasses that smear the highs in time (the chirp of a real
+// spring), and Gated closes a gate on the tail after a hold time. Takes a
+// stereo bus and replaces it with the wet signal (no dry).
 class Reverb
 {
 public:
     void prepare (double newSampleRate)
     {
         sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
-        const double scale = sampleRate / 44100.0;
-        constexpr double combTunings[kCombs] { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
-        constexpr double allpassTunings[kAllpasses] { 556, 441, 341, 225 };
-        constexpr double stereoSpread = 23.0;
 
-        longestComb = 0;
+        // Room for the longest type (Hall); shorter types use part of each buffer.
         for (std::size_t side = 0; side < 2; ++side)
         {
-            const double spread = static_cast<double> (side) * stereoSpread;
             for (std::size_t i = 0; i < kCombs; ++i)
-            {
-                const auto len = static_cast<std::size_t> ((combTunings[i] + spread) * scale);
-                auto& c = combs[side][i];
-                c.buffer.assign (std::max<std::size_t> (1, len), 0.0f);
-                c.index = 0;
-                c.store = 0.0f;
-                longestComb = std::max (longestComb, static_cast<int> (len));
-            }
+                combs[side][i].buffer.assign (std::max<std::size_t> (1, baseLength (combTunings[i], side)), 0.0f);
             for (std::size_t i = 0; i < kAllpasses; ++i)
-            {
-                const auto len = static_cast<std::size_t> ((allpassTunings[i] + spread) * scale);
-                auto& a = allpasses[side][i];
-                a.buffer.assign (std::max<std::size_t> (1, len), 0.0f);
-                a.index = 0;
-            }
+                allpasses[side][i].buffer.assign (std::max<std::size_t> (1, baseLength (allpassTunings[i], side)), 0.0f);
         }
 
         feedback.prepare (sampleRate, 0.05);
         damping.prepare (sampleRate, 0.05);
-        quietFrames = 1 << 30;
-        cleared = true;
+        fadeFrames = std::max (1, static_cast<int> (sampleRate * 0.01));
+        gateAttack = 1.0 - std::exp (-1.0 / (sampleRate * 0.001));
+        gateRelease = 1.0 / (sampleRate * 0.02); // closes in a straight line over 20 ms
+        // Spring: band-limit to roughly 150 Hz .. 5 kHz, like a spring tank's transducers.
+        springHighPass = 1.0 - std::exp (-detail::kTwoPiSend * 150.0 / sampleRate);
+        springLowPass = 1.0 - std::exp (-detail::kTwoPiSend * std::min (5000.0, sampleRate * 0.45) / sampleRate);
+        applyType (targetType);
     }
 
-    void setParameters (float size, float tone) noexcept
+    void setParameters (ReverbType type, float size, float tone) noexcept
     {
-        // Freeverb's ranges: feedback 0.7..0.98, damping 0..0.4 per sample at 44.1 kHz.
-        feedback.target = 0.7 + 0.28 * static_cast<double> (clampUnit (size, 0.6f));
-        const double damp44 = 0.4 * (1.0 - static_cast<double> (clampUnit (tone, 0.6f)));
+        targetType = toReverbType (static_cast<int> (type));
+        const auto& spec = reverbTypeSpec (targetType);
+        const double sizeAmount = static_cast<double> (clampUnit (size, 0.6f));
+        feedback.target = spec.feedbackMin + (spec.feedbackMax - spec.feedbackMin) * sizeAmount;
+        // Freeverb's damping range is 0..0.4 per sample at 44.1 kHz.
+        const double damp44 = std::min (0.9, 0.4 * spec.dampScale * (1.0 - static_cast<double> (clampUnit (tone, 0.6f))));
         // Keep the damping's corner frequency the same at any sample rate.
         damping.target = 1.0 - std::pow (1.0 - damp44, 44100.0 / sampleRate);
+        gateHoldFrames = static_cast<int> ((kMinGateSeconds + (kMaxGateSeconds - kMinGateSeconds) * sizeAmount) * sampleRate);
+
+        // Nothing ringing: switch type at once (while ringing, process() fades first).
+        if (targetType != currentType && ! isActive())
+            applyType (targetType);
     }
+
+    // Kept for code that predates the reverb types: a Hall.
+    void setParameters (float size, float tone) noexcept { setParameters (ReverbType::hall, size, tone); }
+
+    ReverbType getType() const noexcept { return currentType; }
 
     // True while the tail is still sounding (or the bus has input).
     bool isActive() const noexcept { return quietFrames < 2 * longestComb; }
@@ -221,10 +285,19 @@ public:
             {
                 std::fill (c.buffer.begin(), c.buffer.end(), 0.0f);
                 c.store = 0.0f;
+                c.index = 0;
             }
         for (auto& side : allpasses)
             for (auto& a : side)
+            {
                 std::fill (a.buffer.begin(), a.buffer.end(), 0.0f);
+                a.index = 0;
+            }
+        for (auto& side : dispersion)
+            side.fill ({});
+        springState = {};
+        gateHoldLeft = 0;
+        gateGain = 0.0;
         quietFrames = 1 << 30;
         cleared = true;
     }
@@ -238,7 +311,10 @@ public:
 
         if (! hasInput && ! isActive())
         {
-            // Finished: clear what is left (far below hearing) once, then skip the work.
+            // Finished: switch type now if one is waiting, clear what is left
+            // (far below hearing) once, then skip the work.
+            if (targetType != currentType)
+                applyType (targetType);
             if (! cleared)
                 clear();
             std::fill (left, left + numFrames, 0.0f);
@@ -247,11 +323,30 @@ public:
         }
 
         cleared = false;
+        const auto& spec = reverbTypeSpec (currentType);
+        const auto inputGain = static_cast<float> (spec.inputGain);
+        const auto diffusion = static_cast<float> (spec.diffusion);
+
         for (int i = 0; i < numFrames; ++i)
         {
+            // A new type while sounding: fade the old tail out over ~10 ms,
+            // then switch and start clean.
+            double fade = 1.0;
+            if (targetType != currentType)
+            {
+                if (fadeLeft < 0)
+                    fadeLeft = fadeFrames;
+                fade = static_cast<double> (fadeLeft) / static_cast<double> (fadeFrames);
+                if (--fadeLeft < 0)
+                {
+                    applyType (targetType);
+                    fade = 1.0;
+                }
+            }
+
             const float fb = static_cast<float> (feedback.next());
             const float damp = static_cast<float> (damping.next());
-            const float input = (left[i] + right[i]) * kInputGain;
+            const float input = (left[i] + right[i]) * inputGain;
 
             float out[2];
             for (std::size_t side = 0; side < 2; ++side)
@@ -260,14 +355,33 @@ public:
                 for (auto& c : combs[side])
                     sum += c.process (input, fb, damp);
                 for (auto& a : allpasses[side])
-                    sum = a.process (sum);
+                    sum = a.process (sum, diffusion);
                 out[side] = sum;
             }
 
-            left[i] = out[0];
-            right[i] = out[1];
+            if (spec.spring)
+                for (std::size_t side = 0; side < 2; ++side)
+                    out[side] = springColour (side, out[side]);
 
-            if (detail::nonZero (input) || std::abs (out[0]) > detail::kTailSilence || std::abs (out[1]) > detail::kTailSilence)
+            double gain = fade;
+            if (spec.gated)
+            {
+                if (std::abs (input) > 1.0e-5f)
+                    gateHoldLeft = gateHoldFrames;
+                const double target = gateHoldLeft > 0 ? 1.0 : 0.0;
+                if (gateHoldLeft > 0)
+                    --gateHoldLeft;
+                if (target > gateGain)
+                    gateGain += (target - gateGain) * gateAttack;
+                else
+                    gateGain = std::max (0.0, gateGain - gateRelease);
+                gain *= gateGain;
+            }
+
+            left[i] = static_cast<float> (out[0] * gain);
+            right[i] = static_cast<float> (out[1] * gain);
+
+            if (detail::nonZero (input) || std::abs (left[i]) > detail::kTailSilence || std::abs (right[i]) > detail::kTailSilence)
                 quietFrames = 0;
             else if (quietFrames < (1 << 30))
                 ++quietFrames;
@@ -275,8 +389,52 @@ public:
     }
 
 private:
-    static constexpr std::size_t kCombs = 8, kAllpasses = 4;
-    static constexpr float kInputGain = 0.015f * 1.5f; // Freeverb's fixed gain, a little hotter for drums
+    static constexpr std::size_t kCombs = 8, kAllpasses = 4, kDispersion = 12;
+    static constexpr double combTunings[kCombs] { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
+    static constexpr double allpassTunings[kAllpasses] { 556, 441, 341, 225 };
+    static constexpr double stereoSpread = 23.0;
+
+    std::size_t baseLength (double tuning, std::size_t side, double scale = 1.0) const noexcept
+    {
+        return static_cast<std::size_t> ((tuning * scale + static_cast<double> (side) * stereoSpread) * sampleRate / 44100.0);
+    }
+
+    // Sets the delay lengths for a type and clears the tail. Audio thread
+    // (or prepare); the buffers are already big enough, so nothing allocates.
+    void applyType (ReverbType type) noexcept
+    {
+        currentType = type;
+        const auto scale = reverbTypeSpec (type).combScale;
+        longestComb = 0;
+        for (std::size_t side = 0; side < 2; ++side)
+            for (std::size_t i = 0; i < kCombs; ++i)
+            {
+                auto& c = combs[side][i];
+                c.length = std::clamp<std::size_t> (baseLength (combTunings[i], side, scale), 1, c.buffer.size());
+                longestComb = std::max (longestComb, static_cast<int> (c.length));
+            }
+        fadeLeft = -1;
+        clear();
+    }
+
+    // Spring: a chain of first-order allpasses smears the highs later than
+    // the lows (dispersion), then a band-pass.
+    float springColour (std::size_t side, float x) noexcept
+    {
+        constexpr float a = 0.62f;
+        for (auto& stage : dispersion[side])
+        {
+            const float y = -a * x + stage.x1 + a * stage.y1;
+            stage.x1 = x;
+            stage.y1 = detail::flushDenormal (y);
+            x = y;
+        }
+
+        auto& st = springState[side];
+        st.low = detail::flushDenormal (st.low + (x - st.low) * static_cast<float> (springLowPass));
+        st.lowest = detail::flushDenormal (st.lowest + (st.low - st.lowest) * static_cast<float> (springHighPass));
+        return (st.low - st.lowest) * 1.4f;
+    }
 
     struct Comb
     {
@@ -285,22 +443,22 @@ private:
             const float out = buffer[index];
             store = detail::flushDenormal (out * (1.0f - damp) + store * damp);
             buffer[index] = detail::flushDenormal (input + store * fb);
-            if (++index >= buffer.size())
+            if (++index >= length)
                 index = 0;
             return out;
         }
 
         std::vector<float> buffer;
-        std::size_t index = 0;
+        std::size_t index = 0, length = 1;
         float store = 0.0f;
     };
 
     struct Allpass
     {
-        float process (float input) noexcept
+        float process (float input, float diffusion) noexcept
         {
             const float delayed = buffer[index];
-            buffer[index] = detail::flushDenormal (input + delayed * 0.5f);
+            buffer[index] = detail::flushDenormal (input + delayed * diffusion);
             if (++index >= buffer.size())
                 index = 0;
             return delayed - input;
@@ -310,10 +468,27 @@ private:
         std::size_t index = 0;
     };
 
+    struct AllpassStage
+    {
+        float x1 = 0.0f, y1 = 0.0f;
+    };
+
+    struct SpringState
+    {
+        float low = 0.0f, lowest = 0.0f;
+    };
+
     double sampleRate = 44100.0;
     std::array<std::array<Comb, kCombs>, 2> combs;
     std::array<std::array<Allpass, kAllpasses>, 2> allpasses;
+    std::array<std::array<AllpassStage, kDispersion>, 2> dispersion {};
+    std::array<SpringState, 2> springState {};
+    double springHighPass = 0.02, springLowPass = 0.5;
     detail::Smoothed feedback, damping;
+    ReverbType currentType = ReverbType::hall, targetType = ReverbType::hall;
+    int fadeFrames = 441, fadeLeft = -1;
+    int gateHoldFrames = 4410, gateHoldLeft = 0;
+    double gateGain = 0.0, gateAttack = 0.02, gateRelease = 0.001;
     int longestComb = 0;
     int quietFrames = 1 << 30;
     bool cleared = true;

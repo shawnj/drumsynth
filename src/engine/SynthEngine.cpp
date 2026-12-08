@@ -94,6 +94,7 @@ void SynthEngine::setSends (int track, float reverbAmount, float delayAmount)
 drumsynth::SendFxSettings SynthEngine::getSendFx() const
 {
     drumsynth::SendFxSettings s;
+    s.reverbType = drumsynth::toReverbType (reverbType.load());
     s.reverbSize = reverbSize.load();
     s.reverbTone = reverbTone.load();
     s.reverbLevel = reverbLevel.load();
@@ -107,6 +108,7 @@ drumsynth::SendFxSettings SynthEngine::getSendFx() const
 void SynthEngine::setSendFx (const drumsynth::SendFxSettings& settings)
 {
     const auto s = drumsynth::clampSendFx (settings);
+    reverbType = (int) s.reverbType;
     reverbSize = s.reverbSize;
     reverbTone = s.reverbTone;
     reverbLevel = s.reverbLevel;
@@ -185,7 +187,7 @@ void SynthEngine::snapIfSilent (Track& t) noexcept
 
 void SynthEngine::updateEffects (bool snap) noexcept
 {
-    reverb.setParameters (reverbSize.load(), reverbTone.load());
+    reverb.setParameters (drumsynth::toReverbType (reverbType.load()), reverbSize.load(), reverbTone.load());
     delay.setParameters (drumsynth::delaySeconds (drumsynth::toDelaySync (delayTime.load()), currentBpm.load()),
                          delayFeedback.load(), delayTone.load());
 

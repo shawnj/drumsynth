@@ -124,6 +124,7 @@ juce::String save (const ProjectState& state, const juce::File& file)
 
     const auto fx = drumsynth::clampSendFx (state.effects);
     auto* reverb = new juce::DynamicObject();
+    reverb->setProperty ("type", drumsynth::reverbTypeSpec (fx.reverbType).id);
     reverb->setProperty ("size", fx.reverbSize);
     reverb->setProperty ("tone", fx.reverbTone);
     reverb->setProperty ("level", fx.reverbLevel);
@@ -191,6 +192,8 @@ juce::String load (const juce::File& file, ProjectState& state)
     auto& fx = loaded.effects;
     const auto reverb = root.getProperty ("reverb", {});
     const auto delay = root.getProperty ("delay", {});
+    // No type (projects from before there was a choice): Hall, the reverb they were made with.
+    fx.reverbType = drumsynth::reverbTypeFromId (reverb.getProperty ("type", {}).toString().toRawUTF8(), drumsynth::ReverbType::hall);
     fx.reverbSize = (float) reverb.getProperty ("size", fx.reverbSize);
     fx.reverbTone = (float) reverb.getProperty ("tone", fx.reverbTone);
     fx.reverbLevel = (float) reverb.getProperty ("level", fx.reverbLevel);
