@@ -46,6 +46,8 @@ static void testRoundTrip()
     state.tracks[0].numSteps = 4;
     state.tracks[0].stepMask = 0b1011u;
     state.tracks[0].name = "Kick";
+    state.tracks[1].swing = 66.0;
+    state.tracks[2].swing = 75.0;
 
     state.tracks[2].sound = { EngineType::cowbell, drumsynth::defaultParams (EngineType::cowbell) };
     state.tracks[2].sound.params[(size_t) param (EngineType::cowbell, "decay")] = 1.2f;
@@ -88,6 +90,7 @@ static void testRoundTrip()
         CHECK (a.noteValue == b.noteValue);
         CHECK (a.numSteps == b.numSteps);
         CHECK (a.stepMask == b.stepMask);
+        CHECK (juce::approximatelyEqual (a.swing, b.swing));
         CHECK (a.muted == b.muted);
         CHECK (a.soloed == b.soloed);
         CHECK (juce::approximatelyEqual (a.volumeDb, b.volumeDb));
@@ -306,6 +309,7 @@ static void testVersionOneFilesStillLoad()
         CHECK (! drumsynth::crushRateOn (t.crushRate));
         CHECK (juce::exactlyEqual (t.reverbSend, 0.0f));
         CHECK (juce::exactlyEqual (t.delaySend, 0.0f));
+        CHECK (juce::exactlyEqual (t.swing, drumsynth::kStraightSwing));
     }
     CHECK (state.effects == drumsynth::SendFxSettings {});
     CHECK (state.effects.reverbType == drumsynth::ReverbType::hall);
@@ -313,7 +317,8 @@ static void testVersionOneFilesStillLoad()
     // Bad values in a newer file are repaired.
     const auto odd = scratch.getChildFile ("odd.drumsynth");
     odd.replaceWithText (R"({ "app": "DrumSynth", "version": 2,
-        "tracks": [ { "engine": "fm", "crushBits": 0.5, "crushRateHz": 1e9, "reverbSend": 7, "delaySend": -2 } ],
+        "tracks": [ { "engine": "fm", "crushBits": 0.5, "crushRateHz": 1e9, "reverbSend": 7, "delaySend": -2, "swing": 99 },
+                    { "engine": "kick", "swing": 10 } ],
         "reverb": { "size": 5, "tone": "loud" },
         "delay": { "time": "1/7", "feedback": 3 } })");
     CHECK (project::load (odd, state).isEmpty());
@@ -322,6 +327,8 @@ static void testVersionOneFilesStillLoad()
     CHECK (juce::approximatelyEqual (state.tracks[0].crushRate, drumsynth::kMaxCrushRateHz));
     CHECK (juce::approximatelyEqual (state.tracks[0].reverbSend, 1.0f));
     CHECK (juce::approximatelyEqual (state.tracks[0].delaySend, 0.0f));
+    CHECK (juce::approximatelyEqual (state.tracks[0].swing, drumsynth::kMaxSwing));
+    CHECK (juce::approximatelyEqual (state.tracks[1].swing, drumsynth::kStraightSwing));
     CHECK (juce::approximatelyEqual (state.effects.reverbSize, 1.0f));
     CHECK (state.effects.delayTime == drumsynth::SendFxSettings {}.delayTime);
     CHECK (juce::approximatelyEqual (state.effects.delayFeedback, drumsynth::kMaxDelayFeedback));

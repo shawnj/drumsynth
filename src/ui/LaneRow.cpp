@@ -121,9 +121,27 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     panKnob.setLookAndFeel (&knobLook);
     addAndMakeVisible (panKnob);
 
-    // Captions under the knobs: "Vol" / "Pan", or the value while the mouse is
-    // over the knob or dragging it.
-    for (auto* label : { &volumeLabel, &panLabel })
+    // Swing: 50% (straight) .. 75%. Delays every second step at this lane's
+    // note value, so 16ths swing by sixteenths and 8ths by eighths.
+    swingKnob.setRange (drumsynth::kStraightSwing, drumsynth::kMaxSwing, 1.0);
+    swingKnob.setDoubleClickReturnValue (true, drumsynth::kStraightSwing);
+    swingKnob.setValue (drumsynth::kStraightSwing, juce::dontSendNotification);
+    swingKnob.textFromValueFunction = [] (double swing)
+    {
+        const int percent = juce::roundToInt (swing);
+        return percent <= (int) drumsynth::kStraightSwing ? juce::String ("Straight") : juce::String (percent) + "%";
+    };
+    swingKnob.setTooltip ("Swing: delays every second step of this lane. 50% is straight, 66% is a triplet feel, 75% is the most (double-click for straight)");
+    swingKnob.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffc8a137));
+    swingKnob.onValueChange = [this] { patternChanged(); updateKnobCaptions(); };
+    swingKnob.onDragEnd = [this] { updateKnobCaptions(); };
+    swingKnob.addMouseListener (this, false);
+    swingKnob.setLookAndFeel (&knobLook);
+    addAndMakeVisible (swingKnob);
+
+    // Captions under the knobs: "Swing" / "Vol" / "Pan", or the value while the
+    // mouse is over the knob or dragging it.
+    for (auto* label : { &swingLabel, &volumeLabel, &panLabel })
     {
         label->setFont (juce::FontOptions (10.0f));
         label->setJustificationType (juce::Justification::centred);
@@ -139,8 +157,11 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
 }
 
 void LaneRow::setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
-                        float volumeDb, float pan, bool soloed)
+                        float volumeDb, float pan, bool soloed, double swing)
 {
+    swingKnob.setValue (drumsynth::clampSwing (swing), juce::dontSendNotification);
+    updateKnobCaptions();
+
     volumeKnob.setValue (drumsynth::clampVolumeDb (volumeDb), juce::dontSendNotification);
     panKnob.setValue (drumsynth::clampPan (pan), juce::dontSendNotification);
     mixChanged();
@@ -256,6 +277,7 @@ void LaneRow::updateKnobCaptions (const juce::Component* leaving)
     };
     caption (volumeKnob, volumeLabel, "Vol");
     caption (panKnob, panLabel, "Pan");
+    caption (swingKnob, swingLabel, "Swing");
 }
 
 void LaneRow::mouseEnter (const juce::MouseEvent&) { updateKnobCaptions(); }
@@ -344,6 +366,8 @@ void LaneRow::resized()
     };
     layoutKnob (panKnob, panLabel);
     layoutKnob (volumeKnob, volumeLabel);
+    area.removeFromRight (4);
+    layoutKnob (swingKnob, swingLabel);
     area.removeFromRight (6);
     stepsSlider.setBounds (area.removeFromRight (92).withSizeKeepingCentre (92, 26));
     area.removeFromRight (6);

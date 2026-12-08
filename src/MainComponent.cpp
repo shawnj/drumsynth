@@ -156,6 +156,7 @@ void MainComponent::pushPattern (int track)
 {
     const auto& lane = *lanes[(size_t) track];
     sequencer.setPattern (track, lane.getStepMask(), lane.getNumSteps(), lane.getNoteValue());
+    sequencer.setSwing (track, lane.getSwing());
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +361,7 @@ void MainComponent::applyState (const ProjectState& state)
         engine.setFilter (i, t.filterType, t.filterCutoff, t.filterResonance);
         engine.setCrush (i, t.crushBits, t.crushRate);
         engine.setSends (i, t.reverbSend, t.delaySend);
-        lanes[(size_t) i]->setState (t.noteValue, t.numSteps, t.stepMask, t.muted, t.volumeDb, t.pan, t.soloed);
+        lanes[(size_t) i]->setState (t.noteValue, t.numSteps, t.stepMask, t.muted, t.volumeDb, t.pan, t.soloed, t.swing);
         lanes[(size_t) i]->setTrackName (t.name);
         trackNameChanged (i, t.name);
         soundNameChanged (i);
@@ -424,6 +425,7 @@ ProjectState MainComponent::captureProject() const
         t.noteValue = lane.getNoteValue();
         t.numSteps = lane.getNumSteps();
         t.stepMask = lane.getStepMask();
+        t.swing = lane.getSwing();
         t.muted = lane.isMuted();
         t.soloed = lane.isSoloed();
         t.volumeDb = lane.getVolumeDb();
@@ -670,6 +672,7 @@ exporter::Pattern MainComponent::capturePattern() const
         t.noteValue = lane.getNoteValue();
         t.numSteps = lane.getNumSteps();
         t.stepMask = lane.getStepMask();
+        t.swing = lane.getSwing();
         t.muted = lane.isMuted();
         t.soloed = lane.isSoloed();
         t.name = project::displayTrackName (i, lane.getTrackName());

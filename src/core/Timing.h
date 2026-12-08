@@ -56,6 +56,27 @@ constexpr int clampSteps (int steps) noexcept
     return steps < kMinSteps ? kMinSteps : (steps > kMaxSteps ? kMaxSteps : steps);
 }
 
+// Swing, in percent: how far through a pair of steps the second one lands.
+// 50 is straight; 66.7 is a triplet feel; 75 delays the second step by half
+// a step (a dotted feel).
+constexpr double kStraightSwing = 50.0;
+constexpr double kMaxSwing = 75.0;
+
+constexpr double clampSwing (double swing) noexcept
+{
+    return swing < kStraightSwing ? kStraightSwing : (swing > kMaxSwing ? kMaxSwing : swing);
+}
+
+// Beat at which step k of a lane plays, with swing: every odd step (the
+// second of each pair) is pushed later by (swing - 50)% of a step pair.
+inline double swungStepBeat (int64_t k, double stepBeats, double swing) noexcept
+{
+    const double base = static_cast<double> (k) * stepBeats;
+    if ((k & 1) == 0)
+        return base;
+    return base + (clampSwing (swing) - kStraightSwing) / 50.0 * stepBeats;
+}
+
 constexpr double clampBpm (double bpm) noexcept
 {
     return bpm < kMinBpm ? kMinBpm : (bpm > kMaxBpm ? kMaxBpm : bpm);

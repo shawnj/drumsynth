@@ -36,6 +36,7 @@ public:
             lane.numSteps.store (16);
             lane.noteValue.store (static_cast<int> (NoteValue::sixteenth));
             lane.muted.store (false);
+            lane.swing.store (kStraightSwing);
         }
     }
 
@@ -48,6 +49,11 @@ public:
         lane.numSteps.store (clampSteps (numSteps));
         lane.noteValue.store (static_cast<int> (nv));
     }
+
+    // Swing in percent, 50 (straight) .. 75. It delays every second step of
+    // the lane at the lane's own note value.
+    void setSwing (int track, double swing) noexcept { lanes[static_cast<std::size_t> (track)].swing.store (clampSwing (swing)); }
+    double getSwing (int track) const noexcept { return lanes[static_cast<std::size_t> (track)].swing.load(); }
 
     void setMuted (int track, bool muted) noexcept { lanes[static_cast<std::size_t> (track)].muted.store (muted); }
     void setBpm (double bpm) noexcept { tempo.store (clampBpm (bpm)); }
@@ -65,12 +71,16 @@ public:
 
     static double stepBeats (NoteValue nv) noexcept { return 4.0 / static_cast<double> (nv); }
 
-    // Which step of a lane's pattern is playing at a beat position.
+    // Which step of a lane's pattern is playing at a beat position (a swung
+    // step starts when it sounds, not on the straight grid).
     int stepAt (int track, double beats) const noexcept
     {
         const auto& lane = lanes[static_cast<std::size_t> (track)];
         const auto n = static_cast<int64_t> (lane.numSteps.load());
-        const auto k = static_cast<int64_t> (std::floor (beats / stepBeats (static_cast<NoteValue> (lane.noteValue.load()))));
+        const double sb = stepBeats (static_cast<NoteValue> (lane.noteValue.load()));
+        auto k = static_cast<int64_t> (std::floor (beats / sb));
+        if (beats < swungStepBeat (k, sb, lane.swing.load()))
+            --k;
         return static_cast<int> (((k % n) + n) % n);
     }
 
@@ -115,20 +125,27 @@ public:
             const auto numSteps = static_cast<int64_t> (lane.numSteps.load());
             const uint32_t mask = lane.mask.load();
             const bool muted = lane.muted.load();
+            const double swing = lane.swing.load();
 
-            auto k = static_cast<int64_t> (std::ceil (blockStart / sb));
-            while (k > 0 && static_cast<double> (k - 1) * sb >= blockStart) --k;
-            while (static_cast<double> (k) * sb < blockStart) ++k;
+            // Swing only ever delays a step, by less than one step, so step k
+            // plays in [k * sb, (k + 1) * sb). Start one step early to catch
+            // a swung step from before the block, and skip any that already played.
+            auto k = static_cast<int64_t> (std::floor (blockStart / sb)) - 1;
+            if (k < 0) k = 0;
 
             for (; static_cast<double> (k) * sb < blockEnd; ++k)
             {
+                const double at = swungStepBeat (k, sb, swing);
+                if (at < blockStart || at >= blockEnd)
+                    continue;
+
                 const int step = static_cast<int> (k % numSteps);
                 if (muted || (mask & (1u << static_cast<unsigned> (step))) == 0)
                     continue;
 
                 // The small epsilon absorbs rounding in the accumulated beat
                 // position, so a step due at frame 6000 lands on 6000, not 5999.
-                int offset = static_cast<int> (std::floor ((static_cast<double> (k) * sb - blockStart) / beatsPerFrame + 1.0e-6));
+                int offset = static_cast<int> (std::floor ((at - blockStart) / beatsPerFrame + 1.0e-6));
                 offset = offset < 0 ? 0 : (offset >= numFrames ? numFrames - 1 : offset);
 
                 if (count < maxEvents)
@@ -164,6 +181,7 @@ private:
         std::atomic<int> numSteps;
         std::atomic<int> noteValue;
         std::atomic<bool> muted;
+        std::atomic<double> swing;
     };
 
     std::array<Lane, kNumTracks> lanes;

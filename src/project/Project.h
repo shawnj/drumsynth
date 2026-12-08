@@ -19,6 +19,7 @@ struct TrackState
     drumsynth::NoteValue noteValue = drumsynth::NoteValue::sixteenth;
     int numSteps = 16;
     uint32_t stepMask = 0;
+    double swing = drumsynth::kStraightSwing; // percent, 50 (straight) .. 75
     bool muted = false;
     bool soloed = false;
     float volumeDb = drumsynth::kDefaultVolumeDb;

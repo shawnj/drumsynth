@@ -11,7 +11,7 @@
 
 // One drum-player lane: the track name, a row of step cells, the lane's note
 // value (1/4, 1/8, 1/16), its length in bars (1 or 2) or a custom step count,
-// and the track's volume, pan, mute and solo.
+// its swing, and the track's volume, pan, mute and solo.
 class LaneRow final : public juce::Component
 {
 public:
@@ -39,10 +39,12 @@ public:
     void setSilencedBySolo (bool silenced);
     float getVolumeDb() const { return (float) volumeKnob.getValue(); }
     float getPan() const { return (float) panKnob.getValue(); }
+    double getSwing() const { return swingKnob.getValue(); } // percent, 50 = straight
 
     // Replaces the whole lane (used when opening a project).
     void setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
-                   float volumeDb = drumsynth::kDefaultVolumeDb, float pan = 0.0f, bool soloed = false);
+                   float volumeDb = drumsynth::kDefaultVolumeDb, float pan = 0.0f, bool soloed = false,
+                   double swing = drumsynth::kStraightSwing);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -100,7 +102,8 @@ private:
     KnobLook knobLook; // declared before the knobs so it outlives them
     juce::Slider volumeKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::Slider panKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::Label volumeLabel { {}, "Vol" }, panLabel { {}, "Pan" };
+    juce::Slider swingKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    juce::Label volumeLabel { {}, "Vol" }, panLabel { {}, "Pan" }, swingLabel { {}, "Swing" };
     juce::Slider stepsSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LaneRow)

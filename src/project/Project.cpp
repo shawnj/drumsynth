@@ -105,6 +105,7 @@ juce::String save (const ProjectState& state, const juce::File& file)
         o->setProperty ("noteValue", static_cast<int> (t.noteValue));
         o->setProperty ("steps", t.numSteps);
         o->setProperty ("pattern", juce::String::toHexString ((juce::int64) t.stepMask));
+        o->setProperty ("swing", drumsynth::clampSwing (t.swing));
         o->setProperty ("muted", t.muted);
         o->setProperty ("soloed", t.soloed);
         o->setProperty ("volumeDb", t.volumeDb);
@@ -173,6 +174,8 @@ juce::String load (const juce::File& file, ProjectState& state)
             t.noteValue = toNoteValue (v.getProperty ("noteValue", 16));
             t.numSteps = drumsynth::clampSteps (v.getProperty ("steps", 16));
             t.stepMask = (uint32_t) v.getProperty ("pattern", "0").toString().getHexValue64();
+            // No swing (projects from before there was a knob): straight.
+            t.swing = drumsynth::clampSwing ((double) v.getProperty ("swing", drumsynth::kStraightSwing));
             t.muted = v.getProperty ("muted", false);
             t.soloed = v.getProperty ("soloed", false);
             t.volumeDb = drumsynth::clampVolumeDb ((float) v.getProperty ("volumeDb", drumsynth::kDefaultVolumeDb));
