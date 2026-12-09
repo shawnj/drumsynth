@@ -117,6 +117,10 @@ tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
 .github/      CI: build, test and package a DMG on macos-15
 ```
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and open a pull request. To report a security problem privately, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 This project is licensed under the GNU Affero General Public License v3, the same open-source license that JUCE is used under here. See [LICENSE](LICENSE).
