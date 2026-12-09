@@ -4,6 +4,8 @@ A 6-track drum synthesizer and step sequencer for Apple silicon Macs, built with
 
 It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app shell, step sequencer, mixer, MIDI input, project files and export. The difference is the sound source: instead of playing a WAV file, each track runs a drum synth engine with its own knobs.
 
+![DrumSynth with a kick selected in the sound editor and a six-lane beat in the drum player](docs/screenshot.png)
+
 ## Features
 
 - 6 tracks, each with one of 11 synth engines: Kick, Snare, Hi-hat, Tom, Clap, Cowbell, Rimshot, Clave, Shaker, FM perc or 808 sub. A new project starts as a kit: kick, snare, closed hat, open hat, tom and clap.
@@ -43,7 +45,7 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 | v0.1 | App shell from Sampler, six synth engines, sound editor, sequencer, mixer, MIDI, projects, export, CI | Done |
 | v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | Done |
 | v0.3 | Reverb types: Room, Hall, Plate, Spring, Gated | Done |
-| v0.4 | Swing knob on each lane | In review |
+| v0.4 | Swing knob on each lane | Done |
 
 Ideas for later versions:
 
@@ -113,6 +115,7 @@ src/ui/       Transport bar, sound editor, lanes, Settings and Export windows
 src/          App entry point, main window, persistent settings
 tests/        Unit tests for src/core, export and engine tests, and project save/load tests
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), DrumSynth.icns
+docs/         screenshot.png, the app screenshot shown in this README
 tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
 .github/      CI: build, test and package a DMG on macos-15
 ```
