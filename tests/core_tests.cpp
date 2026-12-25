@@ -1456,7 +1456,7 @@ static void testHostSwing()
         own.setBpm (97.0);
         own.setPlaying (true);
 
-        const int64_t total = 44100 * 10 / blockSize * blockSize;
+        const int64_t total = (int64_t) 44100 * 10 / blockSize * blockSize;
         const auto expected = runSequencer (own, 0, 44100.0, total, blockSize);
         HostRun run;
         for (int64_t f = 0; f < total; f += blockSize)
