@@ -568,6 +568,87 @@ static void testLongBlocksMatchShortOnes()
     CHECK (worst < 1.0e-5f);
 }
 
+// --- What a plugin needs from the engine ------------------------------------
+
+static void testNotesCarryVelocity()
+{
+    SynthEngine engine;
+    engine.setSound (0, closedHat());
+    engine.prepare (rate);
+
+    juce::AudioBuffer<float> out (2, 4000);
+    out.clear();
+    const drumsynth::StepEvent soft { 300, 0, -1, 0.5f };
+    engine.render (out.getArrayOfWritePointers(), 2, out.getNumSamples(), &soft, 1);
+
+    const auto hit = drumsynth::renderHit (EngineType::hat, closedHat().params, rate, 1.0, 0.5f);
+    const float centre = drumsynth::trackGains (0.0f, 0.0f).left;
+    CHECK (silent (out, 0, 300));
+    for (int i = 0; i < 1000; ++i)
+        CHECK (near (out.getSample (0, 300 + i), hit[(size_t) i] * centre));
+}
+
+static void testTrackOutputs()
+{
+    // The same two hits, mixed together and with track 2 on its own output.
+    auto play = [] (bool ownOutput, float send, juce::AudioBuffer<float>& main, juce::AudioBuffer<float>& own)
+    {
+        SynthEngine engine;
+        engine.setSound (0, closedHat());
+        engine.setSound (1, withParam (closedHat(), "tune", 7.0f));
+        engine.setSends (1, send, 0.0f);
+        engine.prepare (rate);
+
+        for (auto* b : { &main, &own })
+        {
+            b->setSize (2, 3000); // longer than one of the engine's chunks
+            b->clear();
+        }
+        SynthEngine::TrackOuts outs;
+        if (ownOutput)
+            outs[1] = { own.getWritePointer (0), own.getWritePointer (1) };
+        const drumsynth::StepEvent events[] { { 100, 0, 0 }, { 1500, 1, 0 } };
+        engine.render (main.getArrayOfWritePointers(), 2, 3000, events, 2, &outs);
+    };
+
+    juce::AudioBuffer<float> mix, unused, main, own;
+    play (false, 0.0f, mix, unused);
+    play (true, 0.0f, main, own);
+    CHECK (silent (unused, 0, 3000));
+    CHECK (silent (own, 0, 1500) && firstSound (own, 0) >= 1500 && firstSound (own, 0) < 1510);
+    CHECK (firstSound (main, 0) >= 100 && firstSound (main, 0) < 110);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < 3000; ++i)
+            CHECK (near (main.getSample (ch, i) + own.getSample (ch, i), mix.getSample (ch, i)));
+
+    // Its reverb is shared, so that comes back in the main mix.
+    juce::AudioBuffer<float> wetMain, wetOwn;
+    play (true, 1.0f, wetMain, wetOwn);
+    float added = 0.0f, ownChanged = 0.0f;
+    for (int i = 0; i < 3000; ++i)
+    {
+        added = std::max (added, std::abs (wetMain.getSample (0, i) - main.getSample (0, i)));
+        ownChanged = std::max (ownChanged, std::abs (wetOwn.getSample (0, i) - own.getSample (0, i)));
+    }
+    CHECK (added > 1.0e-4f && ownChanged < 1.0e-6f);
+}
+
+static void testChangeSendFx()
+{
+    // Only what differs is stored, so an edit never undoes someone else's.
+    SynthEngine engine;
+    const auto shown = engine.getSendFx();
+    auto edited = shown;
+    edited.delayTone = 0.9f;
+    auto automated = shown;
+    automated.reverbSize = 0.1f;
+    automated.reverbType = drumsynth::ReverbType::plate;
+    engine.setSendFx (automated);
+    engine.changeSendFx (shown, edited);
+    CHECK (near (engine.getSendFx().delayTone, 0.9) && near (engine.getSendFx().reverbSize, 0.1));
+    CHECK (engine.getSendFx().reverbType == drumsynth::ReverbType::plate);
+}
+
 int main()
 {
     testSendsAndCrush();
@@ -583,6 +664,9 @@ int main()
     testWritesFiles();
     testSilencingCutsRingingSound();
     testEngineSettings();
+    testNotesCarryVelocity();
+    testTrackOutputs();
+    testChangeSendFx();
 
     if (failures == 0)
         std::printf ("All export tests passed\n");

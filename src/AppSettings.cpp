@@ -8,10 +8,10 @@ const juce::Identifier audioDeviceStateKey { "audioDeviceState" };
 juce::String midiNoteKey (int track) { return "midiNoteTrack" + juce::String (track + 1); }
 } // namespace
 
-AppSettings::AppSettings()
+AppSettings::AppSettings (const juce::String& fileName)
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "DrumSynth";
+    options.applicationName = fileName;
     options.filenameSuffix = "settings";
     options.folderName = "DrumSynth";
     options.osxLibrarySubFolder = "Application Support";

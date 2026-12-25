@@ -49,25 +49,38 @@ public:
     float getFilterCutoff (int track) const { return tracks[(size_t) track].filterCutoff.load(); }
     float getFilterResonance (int track) const { return tracks[(size_t) track].filterResonance.load(); }
     void setFilter (int track, drumsynth::FilterType type, float cutoffHz, float resonance);
+    // One setting at a time, so an edit of one never puts back an old value of
+    // another that a host is automating. The same goes for the setters below.
+    void setFilterType (int track, drumsynth::FilterType type);
+    void setFilterCutoff (int track, float cutoffHz);
+    void setFilterResonance (int track, float resonance);
 
     // Bitcrusher: bits (drumsynth::kMaxCrushBits = off) and the rate it
     // resamples to (drumsynth::kMaxCrushRateHz = off).
     float getCrushBits (int track) const { return tracks[(size_t) track].crushBits.load(); }
     float getCrushRate (int track) const { return tracks[(size_t) track].crushRate.load(); }
     void setCrush (int track, float bits, float rateHz);
+    void setCrushBits (int track, float bits);
+    void setCrushRate (int track, float rateHz);
 
     // How much of the track goes to the shared reverb and delay, 0..1. The
     // sends are post-fader: they follow the track's volume and pan.
     float getReverbSend (int track) const { return tracks[(size_t) track].reverbSend.load(); }
     float getDelaySend (int track) const { return tracks[(size_t) track].delaySend.load(); }
     void setSends (int track, float reverb, float delay);
+    void setReverbSend (int track, float amount);
+    void setDelaySend (int track, float amount);
 
     // The shared reverb and delay. Changes glide, so they never click.
     drumsynth::SendFxSettings getSendFx() const;
     void setSendFx (const drumsynth::SendFxSettings& settings);
+    // Stores only the settings that differ between from and to.
+    void changeSendFx (const drumsynth::SendFxSettings& from, const drumsynth::SendFxSettings& to);
 
     // Tempo, for the delay time.
     void setBpm (double bpm) { currentBpm.store (bpm); }
+
+    double getOutputRate() const { return outputRate.load(); }
 
     // Frames since the track's latest hit, or -1 when it is silent (for the
     // sound editor's play cursor).
@@ -89,11 +102,22 @@ public:
 
     // --- Audio thread -------------------------------------------------------
 
+    // Where one track goes instead of the mix; null = the mix.
+    struct StereoOut
+    {
+        float* left = nullptr;
+        float* right = nullptr;
+    };
+    using TrackOuts = std::array<StereoOut, drumsynth::kNumTracks>;
+
     void prepare (double outputSampleRate);
     // Renders all tracks. events (sorted by offset) trigger tracks at exact
-    // frames inside the block, for the step sequencer.
+    // frames inside the block, for the step sequencer and a plugin's MIDI notes.
+    // trackOuts takes tracks out of the mix; their reverb and delay sends still
+    // come back in the mix, because all tracks share those effects.
     void render (float* const* outputs, int numOutputs, int numFrames,
-                 const drumsynth::StepEvent* events = nullptr, int numEvents = 0);
+                 const drumsynth::StepEvent* events = nullptr, int numEvents = 0,
+                 const TrackOuts* trackOuts = nullptr);
 
 private:
     struct Track
@@ -121,7 +145,8 @@ private:
     void snapIfSilent (Track& t) noexcept;
     void updateEffects (bool snap) noexcept;
     void renderChunk (float* const* outputs, int numOut, int start, int numFrames,
-                      const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything);
+                      const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything,
+                      const TrackOuts* trackOuts);
 
     // The send buses hold one chunk; longer blocks are rendered in chunks.
     static constexpr int kChunkFrames = 1024;

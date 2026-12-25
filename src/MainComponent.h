@@ -1,50 +1,32 @@
 #pragma once
 
 #include "AppSettings.h"
-#include "MidiMap.h"
-#include "engine/PatternExporter.h"
-#include "engine/SynthEngine.h"
-#include "project/Project.h"
-#include "ui/EffectsPanel.h"
-#include "ui/LaneRow.h"
-#include "ui/SoundEditor.h"
-#include "ui/TransportBar.h"
+#include "session/SynthSession.h"
+#include "ui/SynthView.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-#include <array>
 #include <atomic>
-#include <memory>
 
-// The main window's content: transport bar, track tabs, the selected track's
-// sound editor and the six drum-player lanes. It also owns the audio device
-// and MIDI input.
+// The app's window content: the drum synth view, plus what only the app has. It
+// owns the audio device and MIDI input, and opens Settings.
 //
 // The audio callback advances the step sequencer, renders the synth engine
 // with the steps at exact frames, and meters the output.
 class MainComponent final : public juce::Component,
-                            public juce::FileDragAndDropTarget,
                             private juce::AudioIODeviceCallback,
                             private juce::MidiInputCallback,
-                            private juce::ChangeListener,
-                            private juce::Timer
+                            private juce::ChangeListener
 {
 public:
     MainComponent();
     ~MainComponent() override;
 
-    void paint (juce::Graphics& g) override;
-    void resized() override;
-
-    // A dropped .drumsynth file opens that project.
-    bool isInterestedInFileDrag (const juce::StringArray& files) override;
-    void filesDropped (const juce::StringArray& files, int x, int y) override;
-
     // Opens the first .drumsynth project among files (command line / Finder "Open With").
-    void openFiles (const juce::StringArray& files);
+    void openFiles (const juce::StringArray& files) { view.openFiles (files); }
 
+    void resized() override;
     bool keyPressed (const juce::KeyPress& key) override;
-    void parentHierarchyChanged() override;
 
 private:
     // Audio thread
@@ -59,57 +41,16 @@ private:
 
     // Message thread
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
-    void timerCallback() override;
 
-    void selectTrack (int index);
     void openSettings();
-    void trackNameChanged (int track, const juce::String& name);
-    void soundNameChanged (int track);
-    void previewTrack();
-    // Export
-    void openExport();
-    exporter::Pattern capturePattern() const;
-    void chooseExportFile (const exporter::Options& options);
-    void runExport (const exporter::Options& options, const juce::File& file);
-    void updateMidiMap (const drumsynth::MidiMap& map);
-    void pushPattern (int track);
-    // Projects
-    void showProjectMenu (juce::Component& button);
-    void newProject();
-    void openProject();
-    void openProjectFile (const juce::File& file);
-    void saveProject (bool chooseLocation);
-    juce::String applyProject (const juce::File& file);
-    void applyState (const ProjectState& state);
-    ProjectState captureProject() const;
-    void resetTracks();
-    void updateMuteSolo();
-    void updateWindowTitle();
-    bool hasContent() const;
 
     AppSettings settings;
     juce::AudioDeviceManager deviceManager;
-    SynthEngine engine;
-    drumsynth::Sequencer sequencer;
+    SynthSession session;
+    SynthView view { session, settings, SynthView::Mode::app };
+    juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
 
-    TransportBar transport;
-    std::array<juce::TextButton, drumsynth::kNumTracks> trackTabs;
-    SoundEditor soundEditor { engine };
-    EffectsPanel effectsPanel;
-    std::array<std::unique_ptr<LaneRow>, drumsynth::kNumTracks> lanes;
-    int selectedTrack = 0;
-
-    juce::File projectFile; // invalid = unsaved project
-
-    juce::Component::SafePointer<juce::DialogWindow> settingsWindow, exportWindow;
-    std::unique_ptr<juce::FileChooser> fileChooser;
-
-    // Shared between threads.
-    std::atomic<double> sampleRate { 44100.0 };
-    std::atomic<float> outputPeak { 0.0f };
-    std::atomic<uint32_t> midiHits { 0 };        // bit per track, set on note-on
-    std::atomic<int> midiChannel { 0 };
-    std::array<std::atomic<int>, drumsynth::kNumTracks> midiNotes {};
+    std::atomic<double> sampleRate { 44100.0 }; // shared between threads
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

@@ -1,10 +1,10 @@
 #pragma once
 
 #include "AppSettings.h"
+#include "MidiMapEditor.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-#include <array>
 #include <functional>
 
 // Contents of the Settings window: audio output device, sample rate and buffer
@@ -25,17 +25,11 @@ public:
     static constexpr int preferredHeight = 720;
 
 private:
-    void midiMapEdited();
-
     AppSettings& settings;
 
     juce::AudioDeviceSelectorComponent deviceSelector;
 
-    juce::Label midiHeader { {}, "MIDI note mapping" };
-    juce::Label channelLabel { {}, "Channel" };
-    juce::ComboBox channelBox;
-    std::array<juce::Label, drumsynth::kNumTracks> noteLabels;
-    std::array<juce::ComboBox, drumsynth::kNumTracks> noteBoxes;
+    MidiMapEditor midiMapEditor;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SettingsComponent)
 };

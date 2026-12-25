@@ -83,6 +83,7 @@ EffectsPanel::EffectsPanel()
     delayTitle.setTooltip ("Shared delay: turn up a track's Delay send to use it");
 
     updateKnobCaptions();
+    shown = getSettings();
 }
 
 drumsynth::SendFxSettings EffectsPanel::getSettings() const
@@ -101,17 +102,24 @@ drumsynth::SendFxSettings EffectsPanel::getSettings() const
 
 void EffectsPanel::setSettings (const drumsynth::SendFxSettings& settings)
 {
+    auto show = [this] (int index, float value)
+    {
+        if (auto& knob = knobs[(size_t) index]; ! knob.isMouseButtonDown())
+            knob.setValue (value, juce::dontSendNotification);
+    };
+
     const auto s = drumsynth::clampSendFx (settings);
     reverbTypeBox.setSelectedId (1 + (int) s.reverbType, juce::dontSendNotification);
     updateTypeTooltip();
-    knobs[reverbSize].setValue (s.reverbSize, juce::dontSendNotification);
-    knobs[reverbTone].setValue (s.reverbTone, juce::dontSendNotification);
-    knobs[reverbLevel].setValue (s.reverbLevel, juce::dontSendNotification);
+    show (reverbSize, s.reverbSize);
+    show (reverbTone, s.reverbTone);
+    show (reverbLevel, s.reverbLevel);
     delayTimeBox.setSelectedId (1 + (int) s.delayTime, juce::dontSendNotification);
-    knobs[delayFeedback].setValue (s.delayFeedback, juce::dontSendNotification);
-    knobs[delayTone].setValue (s.delayTone, juce::dontSendNotification);
-    knobs[delayLevel].setValue (s.delayLevel, juce::dontSendNotification);
+    show (delayFeedback, s.delayFeedback);
+    show (delayTone, s.delayTone);
+    show (delayLevel, s.delayLevel);
     updateKnobCaptions();
+    shown = getSettings();
 }
 
 void EffectsPanel::updateTypeTooltip()
@@ -122,8 +130,9 @@ void EffectsPanel::updateTypeTooltip()
 
 void EffectsPanel::changed()
 {
+    const auto before = std::exchange (shown, getSettings());
     if (onChange)
-        onChange (getSettings());
+        onChange (before, shown);
 }
 
 void EffectsPanel::updateKnobCaptions (const juce::Component* leaving)

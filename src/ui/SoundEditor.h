@@ -24,6 +24,9 @@ public:
     // Re-read the track's sound from the engine (after a project loads).
     void soundChanged();
 
+    // Shows what a plugin's host automated since the last call (from a timer).
+    void showHostChanges();
+
     // The device's sample rate, to place the play cursor.
     void setOutputSampleRate (double rate) { outputRate = rate > 0.0 ? rate : 44100.0; }
 
@@ -47,10 +50,9 @@ private:
     void engineChosen();
     void resetSound();
     void paramChanged (int index);
-    void filterChanged();
-    void crushChanged();
-    void sendsChanged();
+    void filterTypeChosen();
     void refreshControls();
+    void refreshValues();
     void rebuildHit();
     void rebuildPeaks();
     void updateKnobCaptions (const juce::Component* leaving = nullptr);
@@ -63,6 +65,8 @@ private:
     // One hit at a fixed preview rate, and its min/max per pixel column.
     static constexpr double previewRate = 48000.0;
     std::vector<float> hit;
+    drumsynth::ParamValues hitParams {};
+    drumsynth::EngineType shownEngine = drumsynth::EngineType::kick;
     std::vector<std::pair<float, float>> peaks;
     double shownSeconds = 0.5; // time across the picture
     double playSeconds = -1.0;

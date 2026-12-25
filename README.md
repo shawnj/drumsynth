@@ -1,6 +1,6 @@
 # DrumSynth
 
-A 6-track drum synthesizer and step sequencer for Apple silicon Macs, built with C++20 and [JUCE](https://juce.com).
+A 6-track drum synthesizer and step sequencer for Apple silicon Macs, as an app and as a VST3 plugin for your DAW. Built with C++20 and [JUCE](https://juce.com).
 
 It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app shell, step sequencer, mixer, MIDI input, project files and export. The difference is the sound source: instead of playing a WAV file, each track runs a drum synth engine with its own knobs.
 
@@ -14,6 +14,7 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 - A drum player with one lane per track. Each lane has its own note value (1/4, 1/8 or 1/16), length (1 or 2 bars, or any step count from 1 to 32), swing, volume, pan, mute and solo.
 - MIDI input: notes 36 to 41 (C1 to F1) trigger Tracks 1 to 6 by default, with velocity. You can change the mapping in Settings.
 - Export the pattern to WAV or AIFF, with optional stems per track
+- A VST3 instrument plugin that follows your DAW's tempo and transport, with automation and optional separate track outputs
 - A Settings window for the audio output device, sample rate, buffer size and MIDI input devices
 
 ### Engines
@@ -46,6 +47,7 @@ It started from [Sampler](https://github.com/shawnj/sampler) and keeps its app s
 | v0.2 | Rimshot, Clave, Shaker, FM perc and 808 sub engines; per-track bitcrusher; shared reverb and delay with per-track sends | Done |
 | v0.3 | Reverb types: Room, Hall, Plate, Spring, Gated | Done |
 | v0.4 | Swing knob on each lane | Done |
+| v0.5 | VST3 plugin | Done |
 
 Ideas for later versions:
 
@@ -67,25 +69,51 @@ Ideas for later versions:
 - **Play/Stop:** press Space.
 - **Tempo:** change the BPM at any time; lanes stay in sync.
 
+## Using the plugin
+
+![The DrumSynth plugin, with Pattern on and the tempo from the DAW at the top right](docs/plugin-screenshot.png)
+
+The plugin has the same tracks, engines, effects and lanes as the app. Add it to a MIDI or instrument track. These things differ:
+
+- **Transport:** the lanes follow your DAW's play position, loop and tempo, so there is no Play or BPM. The delay follows the DAW's tempo too. Steps line up with the start of the song. Stopping the DAW stops the sound, including reverb and delay tails.
+- **Pattern on/off:** turn the pattern off to play the tracks only from MIDI notes (36 to 41, C1 to F1, by default). MIDI notes also play while the pattern is on. Notes are one-shots, so their length does not matter.
+- **Automation:** your DAW sees every track's mix, swing, engine knobs, filter, bitcrusher and sends as `T1 Volume`, `T1 Pan` and so on, plus the shared reverb and delay, and Pattern on/off. In Ableton Live, click **Configure** on the device and move a knob to add it.
+- **Engine knobs in automation:** they are numbered by position, and their names follow the track's engine (`T1 Tune`, `T1 Decay`). If you change a track's engine, automation you already drew moves whatever knob is now in that position. The engine itself cannot be automated.
+- **Separate outputs:** in the plugin's **Settings**, give a track its own output to process it on its own in your DAW. It then leaves the main mix, but its reverb and delay stay there, because all tracks share them. In Ableton Live, add an audio track and set **Audio From** to the DrumSynth track, then pick the output below it.
+- **Saving:** everything is saved inside your DAW project. **Project** still opens and saves `.drumsynth` files, to swap work with the app.
+- **Window size:** drag the bottom right corner.
+
 ## Install a build
 
 Every merged pull request publishes a new GitHub Release with the DMG attached, so the easiest way to get the latest build is the **Releases** page of this repository: open the newest release and download `DrumSynth-<version>.dmg`.
 
 Pull requests that are still open also build a DMG. To get one, open the run under **Actions** and download the **DrumSynth-macOS** artifact. GitHub delivers it as a zip file; unzip it to get the DMG.
 
+The DMG holds the app, the plugin and a short install guide.
+
+### The app
+
 The app is not signed with an Apple Developer ID, so macOS blocks it the first time you open it. After you drag it to Applications, use either of these to open it:
 
 - In Terminal, run `xattr -dr com.apple.quarantine /Applications/DrumSynth.app` once. This also fixes an "app is damaged" message.
 - Or try to open the app once, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to the message about DrumSynth.
 
+### The VST3 plugin
+
+1. Quit your DAW, then drag `DrumSynth.vst3` from the DMG into `~/Library/Audio/Plug-Ins/VST3`. In Finder, press Cmd+Shift+G to go there. If the folder does not exist, create it.
+2. The plugin is not signed either, and **Open Anyway** is not reliable for plugins. In Terminal, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/DrumSynth.vst3`. Do this again after each update.
+3. Open your DAW and rescan its plugins. In Ableton Live, turn on **Use VST3 Plug-In System Folders** under **Plug-Ins** in Live's settings.
+
+The plugin needs a DAW that supports VST3 and runs natively on Apple silicon, not under Rosetta. Logic Pro and GarageBand do not support VST3.
+
 ### Releases and version numbers
 
 Each merge to `main` gets the next tag in the form `vMAJOR.MINOR.N`:
 
-- `MAJOR.MINOR` comes from `project(DrumSynth VERSION ...)` in `CMakeLists.txt` (currently `0.4`).
-- `N` counts up by one with every merge: `v0.4.0`, `v0.4.1`, `v0.4.2`, and so on.
-- To start a new series, change the version in `CMakeLists.txt` (for example to `0.5.0`). The next merge is then released as `v0.5.0`.
-- The app's own version (in Finder's Get Info) is set to the same number when CI builds it, so you never edit the version by hand for each pull request. Local builds show the version from `CMakeLists.txt`.
+- `MAJOR.MINOR` comes from `project(DrumSynth VERSION ...)` in `CMakeLists.txt` (currently `0.5`).
+- `N` counts up by one with every merge: `v0.5.0`, `v0.5.1`, `v0.5.2`, and so on.
+- To start a new series, change the version in `CMakeLists.txt` (for example to `0.6.0`). The next merge is then released as `v0.6.0`.
+- The version of the app and the plugin (in Finder's Get Info) is set to the same number when CI builds it, so you never edit the version by hand for each pull request. Local builds show the version from `CMakeLists.txt`.
 
 The release notes list the pull requests merged since the previous release. You can still release by hand by pushing a tag (for example `git tag v1.0.0 && git push --tags`); that release uses your tag as is.
 
@@ -101,6 +129,7 @@ cd ~/repos/drumsynth
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
 open build/DrumSynth_artefacts/Release/DrumSynth.app
+# The plugin is build/DrumSynthPlugin_artefacts/Release/VST3/DrumSynth.vst3
 
 # Run the unit tests
 ctest --test-dir build --output-on-failure
@@ -124,13 +153,15 @@ src/core/     Engine code with no JUCE dependency, unit tested: the drum synth e
               (DrumSynth.h), sequencer timing, MIDI mapping, mixer, filter, pattern lengths
 src/engine/   SynthEngine (the six tracks on the audio thread) and the pattern exporter
 src/project/  Project save/load (.drumsynth files)
-src/ui/       Transport bar, sound editor, lanes, Settings and Export windows
+src/session/  One drum synth's state and playback, with no UI (the window shows and edits it)
+src/plugin/   VST3 plugin: the processor, its automation parameters and its window
+src/ui/       The window shared by the app and the plugin: transport bar, sound editor, lanes, Settings and Export windows
 src/          App entry point, main window, persistent settings
-tests/        Unit tests for src/core, export and engine tests, and project save/load tests
+tests/        Unit tests for src/core, export, engine, project, session and plugin tests
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), DrumSynth.icns
-docs/         screenshot.png, the app screenshot shown in this README
+docs/         Screenshots shown in this README, and the install guide that goes in the DMG
 tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
-.github/      CI: build, test and package a DMG on macos-15; release it on merge
+.github/      CI: build, test, validate the plugin and package a DMG on macos-15; release it on merge
 ```
 
 ## Contributing
@@ -140,3 +171,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and open a pull re
 ## License
 
 This project is licensed under the GNU Affero General Public License v3, the same open-source license that JUCE is used under here. See [LICENSE](LICENSE).
+
+The plugin uses Steinberg's VST 3 SDK, as included in JUCE, which is [MIT licensed](https://github.com/steinbergmedia/vst3sdk/blob/master/LICENSE.txt).
