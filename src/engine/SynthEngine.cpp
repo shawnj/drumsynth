@@ -62,33 +62,63 @@ void SynthEngine::setPan (int track, float pan)
 
 void SynthEngine::setFilter (int track, drumsynth::FilterType type, float cutoffHz, float resonance)
 {
-    if (track < 0 || track >= drumsynth::kNumTracks)
-        return;
+    setFilterType (track, type);
+    setFilterCutoff (track, cutoffHz);
+    setFilterResonance (track, resonance);
+}
 
-    auto& t = tracks[(size_t) track];
-    t.filterType = (int) drumsynth::toFilterType ((int) type);
-    t.filterCutoff = drumsynth::clampCutoff (cutoffHz);
-    t.filterResonance = drumsynth::clampResonance (resonance);
+void SynthEngine::setFilterType (int track, drumsynth::FilterType type)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].filterType = (int) drumsynth::toFilterType ((int) type);
+}
+
+void SynthEngine::setFilterCutoff (int track, float cutoffHz)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].filterCutoff = drumsynth::clampCutoff (cutoffHz);
+}
+
+void SynthEngine::setFilterResonance (int track, float resonance)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].filterResonance = drumsynth::clampResonance (resonance);
 }
 
 void SynthEngine::setCrush (int track, float bits, float rateHz)
 {
-    if (track < 0 || track >= drumsynth::kNumTracks)
-        return;
+    setCrushBits (track, bits);
+    setCrushRate (track, rateHz);
+}
 
-    auto& t = tracks[(size_t) track];
-    t.crushBits = drumsynth::clampCrushBits (bits);
-    t.crushRate = drumsynth::clampCrushRate (rateHz);
+void SynthEngine::setCrushBits (int track, float bits)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].crushBits = drumsynth::clampCrushBits (bits);
+}
+
+void SynthEngine::setCrushRate (int track, float rateHz)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].crushRate = drumsynth::clampCrushRate (rateHz);
 }
 
 void SynthEngine::setSends (int track, float reverbAmount, float delayAmount)
 {
-    if (track < 0 || track >= drumsynth::kNumTracks)
-        return;
+    setReverbSend (track, reverbAmount);
+    setDelaySend (track, delayAmount);
+}
 
-    auto& t = tracks[(size_t) track];
-    t.reverbSend = drumsynth::clampSend (reverbAmount);
-    t.delaySend = drumsynth::clampSend (delayAmount);
+void SynthEngine::setReverbSend (int track, float amount)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].reverbSend = drumsynth::clampSend (amount);
+}
+
+void SynthEngine::setDelaySend (int track, float amount)
+{
+    if (track >= 0 && track < drumsynth::kNumTracks)
+        tracks[(size_t) track].delaySend = drumsynth::clampSend (amount);
 }
 
 drumsynth::SendFxSettings SynthEngine::getSendFx() const
@@ -116,6 +146,24 @@ void SynthEngine::setSendFx (const drumsynth::SendFxSettings& settings)
     delayFeedback = s.delayFeedback;
     delayTone = s.delayTone;
     delayLevel = s.delayLevel;
+}
+
+void SynthEngine::changeSendFx (const drumsynth::SendFxSettings& from, const drumsynth::SendFxSettings& to)
+{
+    const auto a = drumsynth::clampSendFx (from), b = drumsynth::clampSendFx (to);
+    auto change = [] (auto& stored, auto before, auto after)
+    {
+        if (before < after || after < before)
+            stored = after;
+    };
+    change (reverbType, (int) a.reverbType, (int) b.reverbType);
+    change (reverbSize, a.reverbSize, b.reverbSize);
+    change (reverbTone, a.reverbTone, b.reverbTone);
+    change (reverbLevel, a.reverbLevel, b.reverbLevel);
+    change (delayTime, (int) a.delayTime, (int) b.delayTime);
+    change (delayFeedback, a.delayFeedback, b.delayFeedback);
+    change (delayTone, a.delayTone, b.delayTone);
+    change (delayLevel, a.delayLevel, b.delayLevel);
 }
 
 bool SynthEngine::isSounding() const
@@ -236,7 +284,7 @@ void SynthEngine::prepare (double outputSampleRate)
 }
 
 void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
-                          const drumsynth::StepEvent* events, int numEvents)
+                          const drumsynth::StepEvent* events, int numEvents, const TrackOuts* trackOuts)
 {
     const auto triggers = pendingTriggers.exchange (0);
     const bool stopEverything = pendingStopAll.exchange (0) != 0;
@@ -253,14 +301,15 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
             ++lastEvent;
 
         renderChunk (outputs, numOut, start, n, events + firstEvent, lastEvent - firstEvent,
-                     start == 0 ? triggers : 0u, start == 0 && stopEverything);
+                     start == 0 ? triggers : 0u, start == 0 && stopEverything, trackOuts);
         start += n;
         firstEvent = lastEvent;
     }
 }
 
 void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int numFrames,
-                               const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything)
+                               const drumsynth::StepEvent* events, int numEvents, uint32_t triggers, bool stopEverything,
+                               const TrackOuts* trackOuts)
 {
     for (auto* bus : { &reverbBus, &delayBus })
         for (auto& ch : *bus)
@@ -284,7 +333,16 @@ void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int
         if ((triggers & (1u << (unsigned) i)) != 0)
             hit (t, pendingVelocity[(size_t) i].load());
 
-        // Render in segments, with a new hit at each sequencer step for this track.
+        // This track's own output, or the mix.
+        float* out[2] { numOut > 0 ? outputs[0] : nullptr, numOut > 1 ? outputs[1] : nullptr };
+        if (trackOuts != nullptr)
+            if (const auto& own = (*trackOuts)[(size_t) i]; own.left != nullptr || own.right != nullptr)
+            {
+                out[0] = own.left;
+                out[1] = own.right;
+            }
+
+        // Render in segments, with a new hit at each event for this track.
         int cursor = 0;
         auto renderUntil = [&] (int frame)
         {
@@ -292,8 +350,8 @@ void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int
                 return;
 
             float* segment[2] {};
-            for (int ch = 0; ch < numOut; ++ch)
-                segment[ch] = outputs[ch] != nullptr ? outputs[ch] + start + cursor : nullptr;
+            for (int ch = 0; ch < 2; ++ch)
+                segment[ch] = out[ch] != nullptr ? out[ch] + start + cursor : nullptr;
 
             sends[0].gain = &t.reverbMix;
             sends[1].gain = &t.delayMix;
@@ -303,7 +361,7 @@ void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int
                 sends[1].bus[ch] = delayBus[ch].data() + cursor;
             }
 
-            t.voices.render (segment, numOut, frame - cursor, &t.mix, &t.filter, &t.crusher, sends, 2);
+            t.voices.render (segment, 2, frame - cursor, &t.mix, &t.filter, &t.crusher, sends, 2);
             cursor = frame;
         };
 
@@ -313,7 +371,7 @@ void SynthEngine::renderChunk (float* const* outputs, int numOut, int start, int
                 continue;
 
             renderUntil (events[e].offset - start);
-            hit (t, 1.0f);
+            hit (t, events[e].velocity);
         }
 
         renderUntil (numFrames);

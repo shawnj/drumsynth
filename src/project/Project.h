@@ -66,6 +66,11 @@ juce::String save (const ProjectState& state, const juce::File& file);
 // default kit and settings. Returns an error message, or empty on success.
 juce::String load (const juce::File& file, ProjectState& state);
 
+// The contents of a project file as a var, and the reverse. fromVar returns an
+// error message, or empty on success.
+juce::var toVar (const ProjectState& state);
+juce::String fromVar (const juce::var& root, ProjectState& state);
+
 // Makes sure a chosen path ends in ".drumsynth".
 juce::File withExtension (const juce::File& chosen);
 
@@ -74,4 +79,7 @@ juce::File withExtension (const juce::File& chosen);
 constexpr int maxTrackNameLength = 32;
 juce::String cleanTrackName (const juce::String& name);
 juce::String displayTrackName (int track, const juce::String& name);
+
+// The name to store for a track: cleaned, or empty when it is just the default.
+juce::String customTrackName (int track, const juce::String& name);
 } // namespace project

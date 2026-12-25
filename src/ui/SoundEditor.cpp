@@ -1,5 +1,7 @@
 #include "SoundEditor.h"
 
+#include "ui/ParamFormat.h"
+
 namespace
 {
 const juce::Colour waveColour { 0xff5ac8fa };
@@ -8,50 +10,9 @@ const juce::Colour crushColour { 0xffff6b81 };
 const juce::Colour reverbColour { 0xff7ad67a }; // as in EffectsPanel
 const juce::Colour delayColour { 0xffc58cff };
 
-juce::String formatHz (double hz)
-{
-    return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10000.0 ? 1 : 2) + " kHz"
-                        : juce::String (juce::roundToInt (hz)) + " Hz";
-}
-
-juce::String formatValue (const drumsynth::ParamSpec& spec, double value)
-{
-    using U = drumsynth::ParamUnit;
-    switch (spec.unit)
-    {
-        case U::hz: return formatHz (value);
-        case U::seconds:
-            return value < 1.0 ? juce::String (juce::roundToInt (value * 1000.0)) + " ms"
-                               : juce::String (value, 2) + " s";
-        case U::milliseconds: return juce::String (value, value < 10.0 ? 1 : 0) + " ms";
-        case U::semitones:
-        {
-            const auto rounded = std::round (value * 10.0) / 10.0;
-            return (rounded > 0.0 ? "+" : "") + juce::String (rounded, std::abs (rounded - std::round (rounded)) < 0.05 ? 0 : 1) + " st";
-        }
-        case U::percent: return juce::String (juce::roundToInt (value * 100.0)) + "%";
-        case U::count: return juce::String (juce::roundToInt (value));
-        case U::ratio: return "x" + juce::String (value, 2);
-    }
-    return juce::String (value, 2);
-}
-
-// Knob range for a parameter: even travel per octave for log parameters.
-juce::NormalisableRange<double> rangeFor (const drumsynth::ParamSpec& spec)
-{
-    const auto lo = (double) spec.min, hi = (double) spec.max;
-
-    if (spec.unit == drumsynth::ParamUnit::count)
-        return { lo, hi, 1.0 };
-
-    if (spec.logScale)
-        return { lo, hi,
-                 [] (double from, double to, double p) { return from * std::pow (to / from, p); },
-                 [] (double from, double to, double v) { return std::log (v / from) / std::log (to / from); },
-                 [] (double from, double to, double v) { return juce::jlimit (from, to, v); } };
-
-    return { lo, hi };
-}
+using paramformat::formatHz;
+using paramformat::formatValue;
+using paramformat::formatPercent;
 } // namespace
 
 SoundEditor::SoundEditor (SynthEngine& e) : engine (e)
@@ -93,65 +54,49 @@ SoundEditor::SoundEditor (SynthEngine& e) : engine (e)
     }
 
     // Cutoff on a log scale, so each octave gets the same knob travel.
-    drumsynth::ParamSpec cutoffSpec;
-    cutoffSpec.min = drumsynth::kMinCutoffHz;
-    cutoffSpec.max = drumsynth::kMaxCutoffHz;
-    cutoffSpec.logScale = true;
-    cutoffKnob.setNormalisableRange (rangeFor (cutoffSpec));
+    cutoffKnob.setNormalisableRange (paramformat::rangeFor<double> (paramformat::cutoffSpec()));
     cutoffKnob.textFromValueFunction = [] (double hz) { return formatHz (hz); };
     cutoffKnob.setDoubleClickReturnValue (true, drumsynth::kDefaultCutoffHz);
     cutoffKnob.setTooltip ("Filter cutoff, 20 Hz to 20 kHz (double-click for 1 kHz)");
     setUpKnob (cutoffKnob, waveColour);
-    cutoffKnob.onValueChange = [this] { filterChanged(); updateKnobCaptions(); };
+    cutoffKnob.onValueChange = [this] { engine.setFilterCutoff (trackIndex, (float) cutoffKnob.getValue()); updateKnobCaptions(); };
 
     resonanceKnob.setRange (0.0, 1.0, 0.01);
-    resonanceKnob.textFromValueFunction = [] (double r) { return juce::String (juce::roundToInt (r * 100.0)) + "%"; };
+    resonanceKnob.textFromValueFunction = [] (double r) { return formatPercent (r); };
     resonanceKnob.setDoubleClickReturnValue (true, drumsynth::kDefaultResonance);
     resonanceKnob.setTooltip ("Filter resonance (double-click for none)");
     setUpKnob (resonanceKnob, waveColour);
-    resonanceKnob.onValueChange = [this] { filterChanged(); updateKnobCaptions(); };
+    resonanceKnob.onValueChange = [this] { engine.setFilterResonance (trackIndex, (float) resonanceKnob.getValue()); updateKnobCaptions(); };
 
     crushBitsKnob.setRange (drumsynth::kMinCrushBits, drumsynth::kMaxCrushBits, 0.1);
-    crushBitsKnob.textFromValueFunction = [] (double bits)
-    {
-        return bits >= drumsynth::kMaxCrushBits ? juce::String ("Off") : juce::String (bits, 1) + " bit";
-    };
+    crushBitsKnob.textFromValueFunction = [] (double bits) { return paramformat::formatCrushBits (bits); };
     crushBitsKnob.setDoubleClickReturnValue (true, drumsynth::kMaxCrushBits);
     crushBitsKnob.setTooltip ("Bitcrusher bit depth: lower is grittier (double-click for off)");
     setUpKnob (crushBitsKnob, crushColour);
-    crushBitsKnob.onValueChange = [this] { crushChanged(); updateKnobCaptions(); };
+    crushBitsKnob.onValueChange = [this] { engine.setCrushBits (trackIndex, (float) crushBitsKnob.getValue()); updateKnobCaptions(); };
 
-    drumsynth::ParamSpec rateSpec;
-    rateSpec.min = drumsynth::kMinCrushRateHz;
-    rateSpec.max = drumsynth::kMaxCrushRateHz;
-    rateSpec.logScale = true;
-    crushRateKnob.setNormalisableRange (rangeFor (rateSpec));
-    crushRateKnob.textFromValueFunction = [] (double hz)
-    {
-        return hz >= drumsynth::kMaxCrushRateHz * 0.999 ? juce::String ("Off") : formatHz (hz);
-    };
+    crushRateKnob.setNormalisableRange (paramformat::rangeFor<double> (paramformat::crushRateSpec()));
+    crushRateKnob.textFromValueFunction = [] (double hz) { return paramformat::formatCrushRate (hz); };
     crushRateKnob.setDoubleClickReturnValue (true, drumsynth::kMaxCrushRateHz);
     crushRateKnob.setTooltip ("Bitcrusher sample rate: lower is more aliased and lo-fi (double-click for off)");
     setUpKnob (crushRateKnob, crushColour);
-    crushRateKnob.onValueChange = [this] { crushChanged(); updateKnobCaptions(); };
+    crushRateKnob.onValueChange = [this] { engine.setCrushRate (trackIndex, (float) crushRateKnob.getValue()); updateKnobCaptions(); };
 
     for (auto [knob, colour, tip] : { std::tuple { &reverbSendKnob, reverbColour, "How much of this track goes to the shared reverb" },
                                       std::tuple { &delaySendKnob, delayColour, "How much of this track goes to the shared delay" } })
     {
         knob->setRange (0.0, 1.0, 0.01);
-        knob->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+        knob->textFromValueFunction = [] (double v) { return formatPercent (v); };
         knob->setDoubleClickReturnValue (true, 0.0);
         knob->setTooltip (juce::String (tip) + " (double-click for none)");
         setUpKnob (*knob, colour);
-        knob->onValueChange = [this] { sendsChanged(); updateKnobCaptions(); };
     }
+    reverbSendKnob.onValueChange = [this] { engine.setReverbSend (trackIndex, (float) reverbSendKnob.getValue()); updateKnobCaptions(); };
+    delaySendKnob.onValueChange = [this] { engine.setDelaySend (trackIndex, (float) delaySendKnob.getValue()); updateKnobCaptions(); };
 
-    filterTypeBox.addItem ("Off", 1 + (int) drumsynth::FilterType::off);
-    filterTypeBox.addItem ("Low-pass", 1 + (int) drumsynth::FilterType::lowPass);
-    filterTypeBox.addItem ("High-pass", 1 + (int) drumsynth::FilterType::highPass);
-    filterTypeBox.addItem ("Band-pass", 1 + (int) drumsynth::FilterType::bandPass);
+    filterTypeBox.addItemList (paramformat::filterTypeNames(), 1);
     filterTypeBox.setTooltip ("Filter type for this track");
-    filterTypeBox.onChange = [this] { filterChanged(); };
+    filterTypeBox.onChange = [this] { filterTypeChosen(); };
     addAndMakeVisible (filterTypeBox);
 
     auto styleCaption = [this] (juce::Label& label)
@@ -204,16 +149,32 @@ void SoundEditor::refreshControls()
             continue;
 
         const auto& p = spec.params[(size_t) i];
-        knob.setNormalisableRange (rangeFor (p));
+        knob.setNormalisableRange (paramformat::rangeFor<double> (p));
         knob.textFromValueFunction = [p] (double v) { return formatValue (p, v); };
         knob.setDoubleClickReturnValue (true, p.def);
         knob.setTooltip (juce::String (p.name) + ": " + p.tooltip + " (double-click for " + formatValue (p, p.def) + ")");
-        knob.setValue (sound.params[(size_t) i], juce::dontSendNotification);
     }
 
+    shownEngine = sound.engine;
+    refreshValues();
+}
+
+void SoundEditor::refreshValues()
+{
+    // A knob being dragged stays with the mouse.
+    auto show = [] (Knob& knob, float value)
+    {
+        if (! knob.isMouseButtonDown())
+            knob.setValue (value, juce::dontSendNotification);
+    };
+
+    const auto sound = engine.getSound (trackIndex);
+    for (int i = 0; i < drumsynth::engineSpec (shownEngine).numParams; ++i)
+        show (paramKnobs[(size_t) i], sound.params[(size_t) i]);
+
     filterTypeBox.setSelectedId (1 + (int) engine.getFilterType (trackIndex), juce::dontSendNotification);
-    cutoffKnob.setValue (engine.getFilterCutoff (trackIndex), juce::dontSendNotification);
-    resonanceKnob.setValue (engine.getFilterResonance (trackIndex), juce::dontSendNotification);
+    show (cutoffKnob, engine.getFilterCutoff (trackIndex));
+    show (resonanceKnob, engine.getFilterResonance (trackIndex));
 
     const bool filterOn = engine.getFilterType (trackIndex) != drumsynth::FilterType::off;
     cutoffKnob.setEnabled (filterOn);
@@ -221,12 +182,28 @@ void SoundEditor::refreshControls()
     cutoffKnob.setAlpha (filterOn ? 1.0f : 0.4f);
     resonanceKnob.setAlpha (filterOn ? 1.0f : 0.4f);
 
-    crushBitsKnob.setValue (engine.getCrushBits (trackIndex), juce::dontSendNotification);
-    crushRateKnob.setValue (engine.getCrushRate (trackIndex), juce::dontSendNotification);
-    reverbSendKnob.setValue (engine.getReverbSend (trackIndex), juce::dontSendNotification);
-    delaySendKnob.setValue (engine.getDelaySend (trackIndex), juce::dontSendNotification);
+    show (crushBitsKnob, engine.getCrushBits (trackIndex));
+    show (crushRateKnob, engine.getCrushRate (trackIndex));
+    show (reverbSendKnob, engine.getReverbSend (trackIndex));
+    show (delaySendKnob, engine.getDelaySend (trackIndex));
 
     updateKnobCaptions();
+}
+
+void SoundEditor::showHostChanges()
+{
+    if (engine.getEngine (trackIndex) != shownEngine)
+    {
+        soundChanged();
+        return;
+    }
+
+    refreshValues();
+    if (engine.getSound (trackIndex).params != hitParams)
+    {
+        rebuildHit();
+        repaint (waveformArea);
+    }
 }
 
 void SoundEditor::engineChosen()
@@ -254,21 +231,10 @@ void SoundEditor::paramChanged (int index)
     repaint (waveformArea);
 }
 
-void SoundEditor::filterChanged()
+void SoundEditor::filterTypeChosen()
 {
-    const auto type = drumsynth::toFilterType (filterTypeBox.getSelectedId() - 1);
-    engine.setFilter (trackIndex, type, (float) cutoffKnob.getValue(), (float) resonanceKnob.getValue());
-    refreshControls();
-}
-
-void SoundEditor::crushChanged()
-{
-    engine.setCrush (trackIndex, (float) crushBitsKnob.getValue(), (float) crushRateKnob.getValue());
-}
-
-void SoundEditor::sendsChanged()
-{
-    engine.setSends (trackIndex, (float) reverbSendKnob.getValue(), (float) delaySendKnob.getValue());
+    engine.setFilterType (trackIndex, drumsynth::toFilterType (filterTypeBox.getSelectedId() - 1));
+    refreshValues();
 }
 
 void SoundEditor::updateKnobCaptions (const juce::Component* leaving)
@@ -306,6 +272,7 @@ void SoundEditor::mouseDown (const juce::MouseEvent& e)
 void SoundEditor::rebuildHit()
 {
     const auto sound = engine.getSound (trackIndex);
+    hitParams = sound.params;
     hit = drumsynth::renderHit (sound.engine, sound.params, previewRate, 4.0);
 
     const double seconds = (double) hit.size() / previewRate;

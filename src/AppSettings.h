@@ -10,7 +10,9 @@
 class AppSettings
 {
 public:
-    AppSettings();
+    // fileName: the settings file, without its extension. The plugin has its own,
+    // because the app may be running at the same time.
+    explicit AppSettings (const juce::String& fileName = "DrumSynth");
 
     // The project file that was open when the app last quit (invalid if none).
     juce::File getLastProject() const;

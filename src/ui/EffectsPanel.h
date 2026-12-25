@@ -16,9 +16,11 @@ public:
     EffectsPanel();
 
     drumsynth::SendFxSettings getSettings() const;
-    void setSettings (const drumsynth::SendFxSettings& settings); // does not notify
+    void setSettings (const drumsynth::SendFxSettings& settings); // does not notify; a knob being dragged stays with the mouse
 
-    std::function<void (const drumsynth::SendFxSettings&)> onChange;
+    // The settings shown before and after an edit. Only what differs was edited:
+    // a host may be automating the others.
+    std::function<void (const drumsynth::SendFxSettings& before, const drumsynth::SendFxSettings& after)> onChange;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -34,6 +36,8 @@ private:
     void changed();
     void updateTypeTooltip();
     void updateKnobCaptions (const juce::Component* leaving = nullptr);
+
+    drumsynth::SendFxSettings shown;
 
     KnobLook knobLook; // declared before the knobs so it outlives them
     std::array<juce::Slider, numKnobs> knobs;

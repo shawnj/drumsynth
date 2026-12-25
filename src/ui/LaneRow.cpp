@@ -2,6 +2,7 @@
 
 #include "PatternBars.h"
 #include "project/Project.h"
+#include "ui/ParamFormat.h"
 
 namespace
 {
@@ -91,14 +92,15 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     volumeKnob.setSkewFactorFromMidPoint (-12.0);
     volumeKnob.setDoubleClickReturnValue (true, drumsynth::kDefaultVolumeDb);
     volumeKnob.setValue (drumsynth::kDefaultVolumeDb, juce::dontSendNotification);
-    volumeKnob.textFromValueFunction = [] (double db)
-    {
-        return db <= drumsynth::kMinVolumeDb ? juce::String ("-inf dB")
-                                            : (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB";
-    };
+    volumeKnob.textFromValueFunction = [] (double db) { return paramformat::formatVolume (db); };
     volumeKnob.setTooltip ("Track volume (double-click for 0 dB)");
     volumeKnob.setColour (juce::Slider::rotarySliderFillColourId, stepOnColour);
-    volumeKnob.onValueChange = [this] { mixChanged(); updateKnobCaptions(); };
+    volumeKnob.onValueChange = [this]
+    {
+        if (onVolumeChanged)
+            onVolumeChanged (track, (float) volumeKnob.getValue());
+        updateKnobCaptions();
+    };
     volumeKnob.onDragEnd = [this] { updateKnobCaptions(); };
     volumeKnob.addMouseListener (this, false);
     volumeKnob.setLookAndFeel (&knobLook);
@@ -108,14 +110,15 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     panKnob.setRange (-1.0, 1.0, 0.01);
     panKnob.setDoubleClickReturnValue (true, 0.0);
     panKnob.setValue (0.0, juce::dontSendNotification);
-    panKnob.textFromValueFunction = [] (double pan)
-    {
-        const int amount = juce::roundToInt (std::abs (pan) * 100.0);
-        return amount == 0 ? juce::String ("C") : (pan < 0.0 ? "L" : "R") + juce::String (amount);
-    };
+    panKnob.textFromValueFunction = [] (double pan) { return paramformat::formatPan (pan); };
     panKnob.setTooltip ("Track pan (double-click to centre)");
     panKnob.setColour (juce::Slider::rotarySliderFillColourId, stepOnColour);
-    panKnob.onValueChange = [this] { mixChanged(); updateKnobCaptions(); };
+    panKnob.onValueChange = [this]
+    {
+        if (onPanChanged)
+            onPanChanged (track, (float) panKnob.getValue());
+        updateKnobCaptions();
+    };
     panKnob.onDragEnd = [this] { updateKnobCaptions(); };
     panKnob.addMouseListener (this, false);
     panKnob.setLookAndFeel (&knobLook);
@@ -126,14 +129,15 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     swingKnob.setRange (drumsynth::kStraightSwing, drumsynth::kMaxSwing, 1.0);
     swingKnob.setDoubleClickReturnValue (true, drumsynth::kStraightSwing);
     swingKnob.setValue (drumsynth::kStraightSwing, juce::dontSendNotification);
-    swingKnob.textFromValueFunction = [] (double swing)
-    {
-        const int percent = juce::roundToInt (swing);
-        return percent <= (int) drumsynth::kStraightSwing ? juce::String ("Straight") : juce::String (percent) + "%";
-    };
+    swingKnob.textFromValueFunction = [] (double swing) { return paramformat::formatSwing (swing); };
     swingKnob.setTooltip ("Swing: delays every second step of this lane. 50% is straight, 66% is a triplet feel, 75% is the most (double-click for straight)");
     swingKnob.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffc8a137));
-    swingKnob.onValueChange = [this] { patternChanged(); updateKnobCaptions(); };
+    swingKnob.onValueChange = [this]
+    {
+        if (onSwingChanged)
+            onSwingChanged (track, swingKnob.getValue());
+        updateKnobCaptions();
+    };
     swingKnob.onDragEnd = [this] { updateKnobCaptions(); };
     swingKnob.addMouseListener (this, false);
     swingKnob.setLookAndFeel (&knobLook);
@@ -156,16 +160,8 @@ LaneRow::LaneRow (int trackIndex) : track (trackIndex)
     setNumSteps (drumsynth::stepsPerBar (noteValue));
 }
 
-void LaneRow::setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask, bool muted,
-                        float volumeDb, float pan, bool soloed, double swing)
+void LaneRow::setPattern (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask)
 {
-    swingKnob.setValue (drumsynth::clampSwing (swing), juce::dontSendNotification);
-    updateKnobCaptions();
-
-    volumeKnob.setValue (drumsynth::clampVolumeDb (volumeDb), juce::dontSendNotification);
-    panKnob.setValue (drumsynth::clampPan (pan), juce::dontSendNotification);
-    mixChanged();
-
     noteValue = nv;
     noteValueBox.setSelectedId ((int) nv, juce::dontSendNotification);
 
@@ -175,15 +171,24 @@ void LaneRow::setState (drumsynth::NoteValue nv, int numSteps, uint32_t stepMask
         steps[(size_t) i] = (stepMask & (1u << (unsigned) i)) != 0;
     stepsSlider.setValue (numSteps, juce::dontSendNotification);
     updateBarsBox();
+    grid.repaint();
+}
 
-    muteButton.setToggleState (muted, juce::dontSendNotification);
+void LaneRow::setMix (bool muted, bool soloed, float volumeDb, float pan, double swing)
+{
+    for (auto [knob, value] : { std::pair { &volumeKnob, (double) drumsynth::clampVolumeDb (volumeDb) },
+                                std::pair { &panKnob, (double) drumsynth::clampPan (pan) },
+                                std::pair { &swingKnob, drumsynth::clampSwing (swing) } })
+        if (! knob->isMouseButtonDown())
+            knob->setValue (value, juce::dontSendNotification);
+    updateKnobCaptions();
+
+    if (muted != muteButton.getToggleState())
+    {
+        muteButton.setToggleState (muted, juce::dontSendNotification);
+        grid.repaint();
+    }
     soloButton.setToggleState (soloed, juce::dontSendNotification);
-    if (onMuteChanged)
-        onMuteChanged (track, muted);
-    if (onSoloChanged)
-        onSoloChanged (track, soloed);
-
-    patternChanged();
 }
 
 void LaneRow::setNoteValue (drumsynth::NoteValue nv)
@@ -238,12 +243,6 @@ void LaneRow::patternChanged()
         onPatternChanged (track);
 }
 
-void LaneRow::mixChanged()
-{
-    if (onMixChanged)
-        onMixChanged (track, getVolumeDb(), getPan());
-}
-
 uint32_t LaneRow::getStepMask() const
 {
     uint32_t mask = 0;
@@ -261,9 +260,7 @@ void LaneRow::setSoundName (const juce::String& name)
 
 void LaneRow::setTrackName (const juce::String& name)
 {
-    customName = project::cleanTrackName (name);
-    if (customName == project::displayTrackName (track, {}))
-        customName = {}; // typing the default name back in clears the custom one
+    customName = project::customTrackName (track, name);
     nameLabel.setText (project::displayTrackName (track, customName), juce::dontSendNotification);
 }
 

@@ -62,12 +62,13 @@ Please add or update tests in `tests/` when you change code in `src/core/`, the 
 3. Make sure the project builds and all tests pass.
 4. Open the pull request against `main`.
 
-Every pull request runs the CI build on macOS, which builds the app, runs the tests and packages a DMG. A pull request needs a passing build and a review before it is merged. Nothing is pushed to `main` directly.
+Every pull request runs the CI build on macOS, which builds the app and the VST3 plugin, runs the tests, checks the plugin with pluginval and packages a DMG. A pull request needs a passing build and a review before it is merged. Nothing is pushed to `main` directly.
 
 If you change the project file format, keep older projects loading: add a default for any new key, and mention the change in the README.
 
 ## Code style
 
+- Never rename or reorder the plugin's parameters (`src/plugin/`), or change its codes in `CMakeLists.txt`: DAW projects refer to them.
 - C++20, following the style of the surrounding code (4-space indents, JUCE-style spacing).
 - Code in `src/core/` must not depend on JUCE and must be safe to call on the audio thread: no allocation, locks or I/O while processing audio.
 - No emoji in Markdown files.

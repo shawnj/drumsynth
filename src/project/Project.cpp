@@ -76,19 +76,19 @@ juce::String displayTrackName (int track, const juce::String& name)
     return name.isNotEmpty() ? name : "Track " + juce::String (track + 1);
 }
 
+juce::String customTrackName (int track, const juce::String& name)
+{
+    const auto cleaned = cleanTrackName (name);
+    return cleaned == displayTrackName (track, {}) ? juce::String() : cleaned;
+}
+
 juce::File withExtension (const juce::File& chosen)
 {
     return chosen.hasFileExtension (extension) ? chosen : chosen.withFileExtension (extension);
 }
 
-juce::String save (const ProjectState& state, const juce::File& file)
+juce::var toVar (const ProjectState& state)
 {
-    if (file.isDirectory())
-        return file.getFileName() + " is a folder, not a project file.";
-
-    if (const auto result = file.getParentDirectory().createDirectory(); result.failed())
-        return "Could not create " + file.getParentDirectory().getFullPathName() + ": " + result.getErrorMessage();
-
     auto* root = new juce::DynamicObject();
     root->setProperty ("app", "DrumSynth");
     root->setProperty ("version", formatVersion);
@@ -136,10 +136,20 @@ juce::String save (const ProjectState& state, const juce::File& file)
     delay->setProperty ("level", fx.delayLevel);
     root->setProperty ("reverb", juce::var (reverb));
     root->setProperty ("delay", juce::var (delay));
+    return juce::var (root);
+}
+
+juce::String save (const ProjectState& state, const juce::File& file)
+{
+    if (file.isDirectory())
+        return file.getFileName() + " is a folder, not a project file.";
+
+    if (const auto result = file.getParentDirectory().createDirectory(); result.failed())
+        return "Could not create " + file.getParentDirectory().getFullPathName() + ": " + result.getErrorMessage();
 
     // Write to a temp file first so a failed save never leaves a half-written project.
     juce::TemporaryFile temp (file);
-    if (! temp.getFile().replaceWithText (juce::JSON::toString (juce::var (root))) || ! temp.overwriteTargetFileWithTemporary())
+    if (! temp.getFile().replaceWithText (juce::JSON::toString (toVar (state))) || ! temp.overwriteTargetFileWithTemporary())
         return "Could not write " + file.getFullPathName() + ".";
 
     return {};
@@ -157,6 +167,11 @@ juce::String load (const juce::File& file, ProjectState& state)
     if (root.getProperty ("app", {}).toString() != "DrumSynth")
         return file.getFileName() + " is not a DrumSynth project.";
 
+    return fromVar (root, state);
+}
+
+juce::String fromVar (const juce::var& root, ProjectState& state)
+{
     if ((int) root.getProperty ("version", 0) > formatVersion)
         return "This project was saved by a newer version of DrumSynth.";
 
